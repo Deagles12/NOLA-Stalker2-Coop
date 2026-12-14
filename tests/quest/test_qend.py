@@ -37,6 +37,10 @@ def stock(sid, fn):
 
 
 def static_checks():
+    # the public repo ships no pak sources: the paksrc checks run only where paksrc is
+    if not PAKSRC.is_dir():
+        print("SKIP: missing external dependency %s (pak source checks)" % PAKSRC)
+        return
     # the game's extracted quest data is not in the repo (CI has none): only the checks that read it are skipped
     gd = Path(qc.GD).is_dir()
     if not gd:

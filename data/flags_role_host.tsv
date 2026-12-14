@@ -43,6 +43,7 @@ sqpick	i	1
 sftfollow	i	1
 shostcfg	i	1
 stpfloor	i	1
+stpbox	i	1
 sldblk	i	1
 smqpull	i	1
 svendtr	i	300
@@ -237,6 +238,7 @@ savbonesdelay	f	0.25
 savbonesforce	i	1
 scensusobj	i	1
 snatdeadpos	i	1
+snatdeadlive	i	1
 snatidxlive	i	1
 semmirror	i	1
 semalign	f	3
@@ -255,6 +257,8 @@ slockbehind	i	1
 sldown	i	1
 sdsync	i	1
 sqsceneclose	i	1
+sqsceneorph	i	1
+sdlgloop	i	1
 swvstop	i	1
 swvown	i	1
 swvownh	f	0.6
@@ -280,3 +284,6 @@ swsprec	i	1
 sclmark	i	1
 sanommove	i	1
 sanommoven	i	6
+sqcopyend	i	1
+sqbridge	i	1
+sqlblock	i	1

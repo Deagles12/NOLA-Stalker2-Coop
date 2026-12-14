@@ -1,0 +1,24 @@
+> role client
+> flag lead 1
+> flag ldhold 10
+> flag ldown 1
+> pawn 1000 317743 346860 618
+> scene on
+> view off
+> interact none
+> run 8000
+> state
+S mine=0 peer=0 owner=
+> scene off
+> run 2800
+L 9000 NOLA ldsave: pawn #1 +8 s: NPCs vivos 0, sem interacao e nao nossos 0 (no registro 0); usaveis sem interacao 0 (no registro 0); camas 0, sem colisao 0; registro N=0 U=0
+> state
+S mine=0 peer=0 owner=
+> run 600
+A end
+L 11100 NOLA cena: a cena do host acabou, o host esta sem dialogo ha 3 s e a copia do dialogo aqui esta fora da tela: fechada pelo fim normal do jogo (XClearDialogQueue, qsceneorph) ok=true
+> state
+S mine=0 peer=0 owner=
+> run 10000
+> state
+S mine=0 peer=0 owner=

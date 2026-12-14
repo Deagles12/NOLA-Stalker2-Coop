@@ -71,4 +71,25 @@ namespace s2m_worn
         }
         return p;
     }
+
+    // fresh entry into another campaign (#96): the joiner must not keep the host save's player gear; target loadout = the co-op starter kit plus the starter pistol, worn in the pistol and detector slots
+    struct Starter
+    {
+        std::map<std::string, int> items;
+        Worn worn;
+    };
+
+    inline Starter starter(const std::vector<std::pair<std::string, int>>& kit, const std::string& gun, int gunSlot, const std::string& det, int detSlot)
+    {
+        Starter r;
+        for (auto& [sid, n] : kit)
+            if (sidOk(sid) && n > 0) r.items[sid] += n;
+        if (sidOk(gun) && gunSlot >= 1 && gunSlot <= 16)
+        {
+            if (r.items[gun] < 1) r.items[gun] = 1;
+            r.worn[gunSlot] = gun;
+        }
+        if (sidOk(det) && detSlot >= 1 && detSlot <= 16 && r.items.count(det) && detSlot != gunSlot) r.worn[detSlot] = det;
+        return r;
+    }
 }

@@ -73,6 +73,7 @@ namespace s2m_save
             std::optional<s2m_worn::Worn> worn;
             bool wornDone = false;
             std::vector<std::pair<int, std::string>> reEq;
+            bool starter = false;
         };
         struct SvPend
         {
@@ -158,6 +159,7 @@ namespace s2m_save
             std::optional<Snapshot> snap;
             bool qiReset = false;
             std::optional<double> heldAt;
+            std::optional<double> lsFresh;
             double t = 0;
             Res res;
             std::vector<Give> give;
@@ -260,6 +262,7 @@ namespace s2m_save
         std::string sub8(const std::string& s) { return s.substr(0, 8); }
         bool isw(char c) { return std::isalnum((unsigned char)c) != 0; }
         bool isd(char c) { return c >= '0' && c <= '9'; }
+        std::vector<std::pair<std::string, int>> kitRowsOf(const std::string& d);
         bool isx(char c) { return std::isxdigit((unsigned char)c) != 0; }
 
         std::string trimLine(std::string s)
@@ -281,6 +284,26 @@ namespace s2m_save
                 p = e + 1;
             }
             return out;
+        }
+        std::vector<std::pair<std::string, int>> kitRowsOf(const std::string& d)
+        {
+            std::vector<std::pair<std::string, int>> rows;
+            for (auto& ln : lines(d))
+            {
+                size_t i = 0;
+                while (i < ln.size() && std::isspace((unsigned char)ln[i])) ++i;
+                size_t j = i;
+                while (j < ln.size() && (isw(ln[j]) || ln[j] == '_')) ++j;
+                if (j == i) continue;
+                size_t k = j;
+                while (k < ln.size() && std::isspace((unsigned char)ln[k])) ++k;
+                if (k == j) continue;
+                size_t m = k;
+                while (m < ln.size() && isd(ln[m])) ++m;
+                if (m == k) continue;
+                rows.push_back({ln.substr(i, j - i), std::atoi(ln.substr(k, m - k).c_str())});
+            }
+            return rows;
         }
         std::string join(const std::vector<std::string>& v, const char* sep, size_t first = 0, size_t last = (size_t)-1)
         {
@@ -365,7 +388,7 @@ namespace s2m_save
             auto at = [&](size_t i) -> std::optional<std::string> { return i < f.size() ? std::optional<std::string>(f[i]) : std::nullopt; };
             Ev v;
             v.kind = f.empty() ? std::string() : f[0];
-            if (v.kind == "N" || v.kind == "W" || v.kind == "X" || v.kind == "R" || v.kind == "V" || v.kind == "H") { v.sid = at(1); return v; }
+            if (v.kind == "N" || v.kind == "W" || v.kind == "X" || v.kind == "K" || v.kind == "R" || v.kind == "V" || v.kind == "H") { v.sid = at(1); return v; }
             v.a = at(1); v.b = at(2); v.c = at(3); v.sid = at(4);
             return v;
         }
@@ -1316,6 +1339,41 @@ namespace s2m_save
             }
         }
 
+        // #96: a joiner that enters the host's world from another campaign starts with the host save's player; without this it keeps a copy of the host's gear (weapons, armour, ammo, consumables).
+        // Target = the co-op starter kit (s2u_kit.tsv) plus the starter pistol: the normal restore stages (sxworn slots, n7Diff over LOOT SIDs, quest items untouched) take the host's gear off. Money is left as loaded.
+        bool starterSwap(Id pw, const char* why)
+        {
+            if (fl("sxfreshkit", 1) != 1 || !valid(pw)) return false;
+            std::string d;
+            std::vector<std::pair<std::string, int>> rows;
+            if (E->readText("s2u_kit.tsv", d)) rows = kitRowsOf(d);
+            auto st = s2m_worn::starter(rows, "GunPM_HG", 3, "Echo", 4);
+            auto inv = invSnap(pw);
+            Snapshot S;
+            S.addr = pw; S.at = now();
+            S.items = st.items;
+            S.worn = st.worn;
+            S.money = inv.second;
+            S.starter = true;
+            // quest items the loaded player holds are never taken by the swap, whatever qitem/lead say (snapQT uses S.qt as is)
+            std::set<std::string> keep;
+            bool qtab = E->questTableOn();
+            for (auto& [k, n] : inv.first)
+                if (n > 0 && qtab && E->isQuestItem(k)) { keep.insert(k); S.items[k] = n; }
+            S.qt = keep;
+            N.snap = S;
+            N.qiReset = false;
+            N.heldAt.reset();
+            N.stage = "settle";
+            N.t = now() + fl("n7wait", 5);
+            std::vector<std::string> kv;
+            for (auto& [k, n] : st.items) kv.push_back(k + "x" + std::to_string(n));
+            std::vector<std::string> qv(keep.begin(), keep.end());
+            L(F("NOLA sxfreshkit: %s: the joiner loaded the host save's player (%d loot items of the host, money %d kept); its gear is swapped for the starter loadout [%s] worn [%s]; quest items kept [%s]%s",
+                why, sum(inv.first), (int)inv.second, join(kv, ",").c_str(), s2m_worn::str(st.worn).c_str(), join(qv, ",").c_str(), qtab ? "" : " (quest table off: none known)"));
+            return true;
+        }
+
         void n7Stage()
         {
             if (N.stage == "sx") { sxTick(); return; }
@@ -1331,6 +1389,7 @@ namespace s2m_save
                 if (pw == S.addr) { L("NOLA n7: o pawn nao mudou (nenhum save carregado): nada restaurado"); N.stage = "idle"; N.snap.reset(); return; }
                 if (S.fresh)
                 {
+                    if (starterSwap(pw, "sxjoin other-campaign entry")) return;
                     L("NOLA sxjoin: mundo do host carregado: o cliente comeca com o jogador do save do host; nenhum item de outra campanha restaurado");
                     N.stage = "idle";
                     N.snap.reset();
@@ -1401,9 +1460,33 @@ namespace s2m_save
                     return;
                 }
                 auto inv = invSnap(pw);
+                if (S.starter && std::fabs(S.money - inv.second) >= 0.5)
+                {
+                    // the swap never moves money: money earned or spent during the wait stays as it is now
+                    L(F("NOLA sxfreshkit: money changed during the swap (%d -> %d): kept as it is now", (int)S.money, (int)inv.second));
+                    S.money = inv.second;
+                }
+                if (S.starter && E->questTableOn())
+                {
+                    // quest items picked up after the swap started (during n7wait) are kept too
+                    if (!S.qt) S.qt = std::set<std::string>{};
+                    for (auto& [k, n] : inv.first)
+                        if (n > 0 && !S.qt->count(k) && E->isQuestItem(k)) { S.qt->insert(k); S.items[k] = n; L("NOLA sxfreshkit: quest item " + k + " picked up during the swap is kept"); }
+                }
                 std::vector<Give> give, take;
                 std::vector<EqDiff> eq;
                 n7Diff(S.items, inv.first, snapQT(S), give, take, eq);
+                if (S.starter)
+                {
+                    // #96 starter swap: weapons and armour are real gives/takes here (the host's pieces leave the backpack, the starter pistol is made); a normal restore leaves them to the slots
+                    for (auto it = eq.begin(); it != eq.end();)
+                    {
+                        if (it->mag) { ++it; continue; }
+                        if (it->d > 0) give.push_back({it->sid, it->d});
+                        else if (it->d < 0) take.push_back({it->sid, -it->d});
+                        it = eq.erase(it);
+                    }
+                }
                 if (!eq.empty() && N.stage == "settle") n7EqLog(eq, "nao restaurados (podem estar num slot)");
                 std::vector<Give> stuck;
                 n7Cap(take, inv.first, n7Mag(pw, take), stuck);
@@ -1792,6 +1875,23 @@ namespace s2m_save
 
         void n7Client()
         {
+            {
+                std::string lf;
+                if (E->readText("ls_fresh.txt", lf) && !lf.empty() && lf != "\n")
+                {
+                    E->writeText("ls_fresh.txt", "");
+                    N.lsFresh = now();
+                }
+            }
+            if (N.lsFresh && N.stage == "idle" && now() - *N.lsFresh >= fl("n7wait", 5))
+            {
+                Id lp = pawn();
+                if (valid(lp))
+                {
+                    N.lsFresh.reset();
+                    starterSwap(lp, "lshold other-campaign splice");
+                }
+            }
             auto bp = part("B");
             std::string b = bp ? *bp : std::string();
             long long g = 0;
@@ -2244,22 +2344,7 @@ namespace s2m_save
         KT.done = true;
         std::string d;
         if (!E->readText("s2u_kit.tsv", d)) { L("NOLA kit: s2u_kit.tsv ausente; nada dado"); return; }
-        std::vector<std::pair<std::string, int>> rows;
-        for (auto& ln : lines(d))
-        {
-            size_t i = 0;
-            while (i < ln.size() && std::isspace((unsigned char)ln[i])) ++i;
-            size_t j = i;
-            while (j < ln.size() && (isw(ln[j]) || ln[j] == '_')) ++j;
-            if (j == i) continue;
-            size_t k = j;
-            while (k < ln.size() && std::isspace((unsigned char)ln[k])) ++k;
-            if (k == j) continue;
-            size_t m = k;
-            while (m < ln.size() && isd(ln[m])) ++m;
-            if (m == k) continue;
-            rows.push_back({ln.substr(i, j - i), std::atoi(ln.substr(k, m - k).c_str())});
-        }
+        std::vector<std::pair<std::string, int>> rows = kitRowsOf(d);
         std::vector<std::string> given;
         int had = 0;
         for (auto& r : rows)

@@ -85,6 +85,12 @@ int main()
     check(eff_mask(0x60d, polStock, true) == 0x60f, "join pass also beats a stock mask without Auto (HostNoAutoTypeSave pak)");
     check(eff_mask(0x60d, polStock, false) == 0x60d, "no pass: stock mask kept");
     check(eff_mask(0x60f, polClient, false) == 0x402, "client: Auto only");
+    check(!quickload_ok(polClient, false, true), "#123 co-op guest: F8 quick load blocked (the guest never writes a quick save in co-op)");
+    check(!quickload_ok(polClient, true, true), "#123 co-op guest in the join autosave pass: F8 still blocked");
+    check(quickload_ok(polHost, false, true), "co-op host: F8 quick load is stock");
+    check(quickload_ok(polStock, false, true), "solo game: F8 quick load is stock");
+    check(quickload_ok(polClient, false, false), "qlblock=0: the guest F8 loads as before");
+    check(((eff_mask(0x60f, polClient, false) >> kQuickType) & 1u) == 0 && ((0x60fu >> kQuickType) & 1u) == 1, "quick save type 2 is in the stock mask and not in the guest mask");
     PassCount pc;
     count_pass(pc, false, kAutoType, true);
     count_pass(pc, true, 2, true);

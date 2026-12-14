@@ -218,6 +218,7 @@ class World
         std::map<std::string, DoorPend> lpend;
         std::map<std::string, double> lans;
         double list_at = 0;
+        int origin_seen = 0;  // doors read at the world origin in the last full scan (not placed yet: skipped)
         std::vector<std::pair<Ref, std::string>> near;  // doorfast: the doors the last full scan found in range
         std::optional<int> sess;
         std::optional<std::string> nl;
@@ -331,6 +332,7 @@ class World
         std::string lastRem;  // anomfast: the AM text last applied on the client
     };
 
+    static bool placed(const Vec3& q);
     std::string key_of(const Vec3& q) const;
     bool key_parts(const std::string& k, std::string& p, long& x, long& y, long& z) const;
     bool key_close(const std::string& a, const std::string& b);

@@ -79,6 +79,7 @@ struct Env {
     virtual bool emGodHeld() = 0;
     virtual bool ndDead() = 0;
     virtual bool leadLockMine() = 0;
+    virtual bool containerOpen() { return false; }
     virtual void dmgProtectUntil(double t) = 0;
 };
 
@@ -356,6 +357,8 @@ private:
     void ftTpStep(double now);
     void ftFollow(double now);
     void ftTick();
+    bool boxHeld();
+    void boxTick();
 
     Env* env_;
     CineTable cj_;

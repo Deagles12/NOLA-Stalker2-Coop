@@ -512,7 +512,7 @@ void Travel::cineTick0() {
             log(std::string("NOLA cine: cinematica do host terminou -> corpo de volta em 1 s") + (ok ? "" : " (fora da missao principal: sem seguir, mqpull)"));
         }
     }
-    if (cv_.cjWant && mqOk()) {
+    if (cv_.cjWant && mqOk() && !boxHeld()) {
         cv_.cjWant = false;
         Remote r;
         bool hr = env_->remoteIn("cjoin", r);
@@ -535,6 +535,7 @@ void Travel::cineTick0() {
     cv_.rts = ts;
     cv_.hasRts = true;
     if (cv_.hasFollow && !cOn && !cv_.fz) {
+        if (boxHeld()) cv_.followUntil = std::max(cv_.followUntil, now + 3);
         if (now > cv_.followUntil) {
             cv_.hasFollow = false;
         } else {
@@ -966,6 +967,10 @@ void Travel::tpfTick() {
     }
     if (!tpf_.job || now < tpf_.job->next) return;
     tpf_.job->next = now + 1;
+    if (tpf_.job->stage == "wait" && boxHeld()) {
+        tpf_.job->t0 += 1;
+        return;
+    }
     bool pawnOk = env_->pawnValid();
     if (now - tpf_.job->t0 > fl("tpfwait", 40) + 75) {
         tpfEnd("desisti (tempo)");
@@ -1444,6 +1449,7 @@ void Travel::ftTick() {
     ft_.nextAt = now + 0.2;
     if (!env_->pawnValid()) return;
     ft_.lk = ftLock(now);
+    if (ft_.lk.empty() && boxHeld()) ft_.lk = "caixa aberta";
     ftIn(now);
     ftSee(now);
     ftSend(now);
@@ -1464,12 +1470,21 @@ void Travel::ftTick() {
     }
 }
 
+bool Travel::boxHeld() { return fl("tpbox", 1) == 1 && env_->pawnValid() && env_->containerOpen(); }
+
+void Travel::boxTick() {
+    if (boxHeld()) lrSet("box_park", 1e9, -1, "caixa aberta", true);
+    else if (lr_.req.count("box_park")) lrDrop("box_park", "caixa fechada");
+}
+
 void Travel::tickA() {
+    boxTick();
     cineTick0();
     cineFreeze();
 }
 
 void Travel::tickB() {
+    boxTick();
     cfollowTick();
     ftTick();
     lrApply();

@@ -59,6 +59,7 @@ file	qshare_mine.txt	b	s2m_items_qg.inc			own shared quest items
 file	ss_box.txt	b	s2m_items.cpp			shared stash box
 file	stash_ledger.txt	b	s2m_items.cpp			host stash ledger
 file	client_applied.txt	b	s2m_save.cpp, s2m_lshold.cpp, s2n_join.cpp			client applied snapshot
+file	ls_fresh.txt	b	s2m_lshold.cpp, s2m_save.cpp			lshold other-campaign splice marker for the sxfreshkit starter swap (#96); written by lshold, read and emptied by s2m_save
 file	armstyle.txt	b	s2m_bodies.cpp arm_style_load, arm_style_save			own team mark (Ctrl+F9) and whether the session-start reminder was seen; without it the mark is the yellow arm band and the reminder shows once again
 file	kit_done.txt	b	s2m_save.cpp			start kit given marker
 file	n7sv_pares.txt	b	s2m_save.cpp			save pairs

@@ -252,6 +252,7 @@ flag iensec 1
 flag ientab 0
 flag ientoggle 1
 flag inodes 4
+flag iohz 60
 flag ionly1 1
 flag ipr 2500
 flag iprobe 0
@@ -301,7 +302,7 @@ flag lscont 0
 flag lscr 150
 flag lsctake 0.3
 flag lscwait 0.6
-flag lshostskip 1
+flag lshostskip 0
 flag lsnog 0
 flag lsper 1
 flag lsr 3000
@@ -348,6 +349,7 @@ flag natclsbind 1
 flag natcopy 1
 flag natcover 1
 flag natcovr 60
+flag natcpdly 0
 flag natcpdmg 2
 flag natcphp 1
 flag natcpvel 1
@@ -360,12 +362,15 @@ flag nateqfix 1
 flag nateqsync 1
 flag natfar 1
 flag natfardead 4500
+flag natfastreal 1
 flag natgaitcp 1
 flag natgenmk 1
 flag natgenmre 1
+flag nathit 1
 flag nathotkeep 1
 flag natidxlive 1
 flag natkinauto 1
+flag natkind 100
 flag natkinmax 400
 flag natkinmv 1
 flag natlegs 1
@@ -377,6 +382,7 @@ flag natlookre 0
 flag natlooksec 1
 flag natlostfix 1
 flag natmbh 1
+flag natmhold 1
 flag natmidsc 1
 flag natmkeep 1
 flag natmloop 1
@@ -384,6 +390,7 @@ flag natmovl 1
 flag natmre 1
 flag natmsec 1
 flag natmsecq 1
+flag natmshort 1
 flag natmutlook 1
 flag natnavw 1
 flag natprops 1
@@ -660,6 +667,7 @@ flag rvder 1
 flag rwtest 0
 flag settime 0
 flag shotattr 0
+flag shotbone 1
 flag shotclaim 1
 flag shotdetect 0
 flag shotdmg 25

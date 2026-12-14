@@ -4,6 +4,7 @@
 #include "s2m_lock.h"
 #include "s2m_dlgview.h"
 #include "s2m_bodies.h"
+#include "s2m_items.h"
 
 #include <cmath>
 #include <cstdint>
@@ -331,6 +332,7 @@ class XEnv : public s2t::Env
     bool emGodHeld() override { return x0::fi("godown", 1) == 1 && (s2m_session_em_god() || s2m_damage_god_held()); }
     bool ndDead() override { return false; }
     bool leadLockMine() override { return s2m_lock::lead_mine(); }
+    bool containerOpen() override { return s2m_items::lockMine().has_value() || s2m_items::stashOpen(); }
     void dmgProtectUntil(double t) override { s2m::damage::protect_until(t); }
 
   private:

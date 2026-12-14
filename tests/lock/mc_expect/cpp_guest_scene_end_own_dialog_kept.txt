@@ -1,0 +1,27 @@
+> role client
+> flag lead 1
+> flag ldhold 10
+> flag ldown 1
+> pawn 1000 214916 270726 853
+> scene on
+> view off
+> interact none
+> run 3000
+> scene off
+> run 500
+> view on
+> interact 214916 270726 853
+> run 3500
+L 3600 NOLA lead: trava #1 tomada (dlg em 214916,270726,853): este lado lidera, o outro segue
+L 3600 NOLA cena: a cena do host acabou com um dialogo deste jogador aberto: nada fechado (qsceneorph)
+O 3600 #LK:c,1,1700000003,dlg,214916,270726,853
+> state
+S mine=1 peer=0 owner=client
+> leaddlg
+R leaddlg 11
+> run 5000
+L 9000 NOLA ldsave: pawn #1 +8 s: NPCs vivos 0, sem interacao e nao nossos 0 (no registro 0); usaveis sem interacao 0 (no registro 0); camas 0, sem colisao 0; registro N=0 U=0
+> state
+S mine=1 peer=0 owner=client
+> leaddlg
+R leaddlg 11

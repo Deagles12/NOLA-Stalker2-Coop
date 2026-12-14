@@ -35,6 +35,19 @@ int main()
         Plan p = plan(parse("2=wpn_ak74"), parse("2=wpn_ak74"));
         check(p.off.empty() && p.on.empty() && p.kept.size() == 1, "identical: nothing changes");
     }
+    {
+        Starter st = starter({{"A918D", 85}, {"Echo", 1}, {"Bandage", 2}, {"bad sid", 3}, {"Medkit", 0}}, "GunPM_HG", 3, "Echo", 4);
+        check(st.items.size() == 4 && st.items["A918D"] == 85 && st.items["Echo"] == 1 && st.items["Bandage"] == 2 && st.items["GunPM_HG"] == 1, "#96 starter: kit rows plus one starter pistol, bad rows dropped");
+        check(st.worn.size() == 2 && st.worn[3] == "GunPM_HG" && st.worn[4] == "Echo", "#96 starter: pistol and detector worn, no armour");
+        Plan p = plan(parse("3=Gun_SkifGun_HG,4=Echo,6=Anomaly_Scientific_Armor"), st.worn);
+        check(p.off.size() == 2 && p.off[0] == 3 && p.off[1] == 6 && p.kept.size() == 1 && p.kept[0] == "Echo" && p.on.size() == 1 && p.on[0].second == "GunPM_HG", "#96 starter: host pistol and host armour leave, own detector stays, starter pistol goes on");
+    }
+    {
+        Starter st = starter({{"Bandage", 2}}, "GunPM_HG", 3, "Echo", 4);
+        check(st.worn.size() == 1 && st.worn.count(4) == 0, "#96 starter: detector not in the kit is not worn");
+        Starter none = starter({}, "", 3, "Echo", 4);
+        check(none.items.empty() && none.worn.empty(), "#96 starter: empty kit and no pistol = empty target");
+    }
     std::printf("%s\n", fails ? "FAILED" : "ALL PASS");
     return fails ? 1 : 0;
 }

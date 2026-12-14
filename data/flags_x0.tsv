@@ -5,6 +5,8 @@ sautoload	i	0
 sautowalk	i	0
 sbuildchk	i	1
 scbusy	i	1
+scbutch	i	1
+scbutchkeep	f	4
 scdeposit	i	1
 sssreal	i	1
 scfollow	i	0
@@ -67,6 +69,9 @@ skzsafe	i	1
 sldown	i	1
 sdsync	i	1
 sqsceneclose	i	1
+stpbox	i	1
+sqsceneorph	i	1
+sdlgloop	i	1
 swvstop	i	1
 swvown	i	1
 swvownh	f	0.6
@@ -387,6 +392,7 @@ srevreach	i	1
 sdownshield	i	1
 srevgrace	f	2.5
 ssavebe	i	1
+sqlblock	i	1
 ssleepsync	i	1
 ssteamdev	i	0
 ssteamexitstop	i	1
@@ -466,6 +472,7 @@ savbonesdelay	f	0.25
 savbonesforce	i	1
 scensusobj	i	1
 snatdeadpos	i	1
+snatdeadlive	i	1
 snatidxlive	i	1
 semmirror	i	1
 semalign	f	3
@@ -533,3 +540,5 @@ suiboxpad	f	14
 suiboxstill	i	0
 suiboxright	i	1
 suiboxinset	f	0
+sqcopyend	i	1
+sqbridge	i	1

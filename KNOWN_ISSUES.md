@@ -2,7 +2,7 @@
 
 [← Back to the overview](README.md)
 
-- **Game patch:** v1.6.1 needs the STALKER 2 patch Update 2.1 (Steam build 26123434). On older game builds use v1.2.0; on newer builds the co-op entries may be missing until NOLA is updated.
+- **Game patch:** v1.6.2 needs the STALKER 2 patch Update 2.1 (Steam build 26123434). On older game builds use v1.2.0; on newer builds the co-op entries may be missing until NOLA is updated.
 
 - **Items a joiner picked up after the host's last save** come back as fresh items without their upgrades when the host reloads.
 - **Weapon upgrades** carry over when items are put into a box or dropped (v1.1). A joiner's money and items are kept on rejoin (v1.3.0), but upgrades have not been verified after a join or reload.
@@ -24,7 +24,7 @@
 - **No crouch-walk animation** on the partner: the game has none for other characters, so a crouched partner slides along with still legs.
 - **Throwing the bolt** on the partner uses the rifle grenade-throw motion.
 - **Movement smoothing over the Steam relay** is in, but the remaining delay there was not measured (testing used LAN).
-- **Mixed versions:** v1.6.0 and v1.6.1 cannot play together; every player must install v1.6.1.
+- **Mixed versions:** every player must use the same version; update everyone to v1.6.2.
 - **Vendors:** trades are local to each player (own money, own copy of the stock). Two players at one vendor at the same time has not been tested.
 - **Team marks:** the opt-out has not been tested in a live session yet.
 - **Four or five players and long play sessions** have not had proper testing yet.
@@ -34,3 +34,4 @@ If something breaks, please say what you were doing. Back up your saves before y
 ---
 
 [← Back to the overview](README.md)
+- **Three or more players:** a joiner crash after a host gear change has been reported in a 3-player session ([issue #110](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/110)); it has not been reproduced with 2 players yet.

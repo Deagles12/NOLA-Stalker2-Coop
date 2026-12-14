@@ -2,6 +2,28 @@
 
 [← Back to the overview](README.md)
 
+## v1.6.2 (2026-12-14)
+
+For STALKER 2 patch 2.1 (Steam build 26123434). Every player in the session must use the same version: update everyone to v1.6.2.
+
+Previous version: v1.6.1.
+
+### Fixed
+- **Joining from another save no longer copies the host's gear:** a joiner who enters the host's world from a different campaign now starts with the co-op starter kit (pistol, ammo, bandages, medkits, detector) instead of a copy of the host's weapons and armour. Quest items and money are kept ([issue #96](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/96)).
+- **Stash items placed by a joiner:** items a joiner puts in the shared stash are no longer deleted the next time the stash is opened ([issue #114](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/114)). Thanks to hmaiviet.
+- **Stuck in the stash after the host travels:** if the host fast travels while the joiner has a stash or container open, the joiner follows once the container is closed instead of getting stuck in the stash pose ([issue #99](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/99)).
+- **Butchering the same mutant:** only one player can cut parts from a mutant at a time, so two players butchering together no longer get stuck or cut it twice ([issue #100](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/100)).
+- **Dialogue choice lock:** the joiner is no longer locked in the dialogue choice menu when the host talks to quest NPCs, even when the joiner is not looking at the scene ([issue #115](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/115)).
+- **Subtle Matter wake-up scene:** the joiner gets up with the host after the wake-up scene instead of staying on the floor ([issue #116](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/116)).
+- **Escape from the Cage:** the joiner's blackout clears with the host's, and the joiner is disarmed like the host ([issue #117](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/117)).
+- **Invisible NPCs on the joiner:** an NPC or mutant that is alive on the host but died on the joiner's side is shown again for the joiner ([issue #98](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/98), [issue #121](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/121)).
+- **F8 on the guest:** quick load (F8) is blocked for the guest, because it loaded an old character and replaced the guest's current gear ([issue #123](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/123)).
+- **Joiner crash near some doors:** fixed a joiner crash caused by doors that were not yet placed in the world.
+
+### Notes and known issues
+- Joiners going down in the Waste Processing Station underground ([issue #103](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/103)) came from v1.6.0 damage and is already fixed in v1.6.1.
+- Known issue: a joiner crash reported in 3-player sessions after a host gear change ([issue #110](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/110)) is still being investigated.
+
 ## v1.6.1 (2026-12-09)
 
 For STALKER 2 patch 2.1 (Steam build 26123434). Every player in the session must use this version: v1.6.0 and v1.6.1 cannot play together (the save and sync formats changed).

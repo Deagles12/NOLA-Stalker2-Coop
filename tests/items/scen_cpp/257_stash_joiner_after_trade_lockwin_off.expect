@@ -1,0 +1,15 @@
+h LOG NOLA stash: livro do host carregado, 0 operacoes
+h LOG NOLA stash: livro do host igualado a caixa real (itens que o livro nao conhecia): +Bandagex5.+Vodkax2
+MARK t=based
+h BOOK Bandagex5,Vodkax2 | based
+c1 BOOK Bandagex5,Vodkax2 | host based
+c1 STUB srm Medkit 3
+c1 LOG NOLA stash: copia igualada a caixa do host: -Medkitx3.+Vodkax2 (postos 2, tirados 3, nao tirados 0)
+c1 STUB node S2U_SA_Vodka_2
+c1 LOG NOLA itake: fila vazia
+MARK t=joiner-closed
+h BOOK Bandagex5,Vodkax2 | based
+c1 BOOK Bandagex5,Vodkax2 | host based
+h INV BP_PlayerStash_C_1 Bandage*5 Vodka*2
+c1 INV BP_PlayerStash_C_1 Bandage*5 Vodka*2
+c1 MINE Vodka*2

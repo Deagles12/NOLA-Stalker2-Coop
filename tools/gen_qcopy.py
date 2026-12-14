@@ -274,7 +274,9 @@ TYPES = ("ItemRemove", "DisableNPCInteraction", "AchievementUnlock", "Reputation
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=PAKSRC)
+    ap.add_argument("--types", default="")
     a = ap.parse_args()
+    only = set(x for x in a.types.split(",") if x)
     muted = set()
     with open(MUTE, encoding="utf-8") as f:
         for ln in f:
@@ -320,6 +322,8 @@ def main():
             if q not in muted:
                 continue
             t = (child(lines, "NodeType") or "").split("::")[-1]
+            if only and (t not in only or name in events):
+                continue
             if t == "OnSignalReceived":
                 skip["OnSignalReceived: emissor em missao muda, nunca dispara no cliente"] += 1
                 continue

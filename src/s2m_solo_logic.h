@@ -14,6 +14,13 @@ namespace solo
         return joinPass ? (m | kAutoBit) : m;
     }
 
+    constexpr uint32_t kQuickType = 2;
+
+    inline bool quickload_ok(long pol, bool joinPass, bool on)
+    {
+        return !on || ((eff_mask(~0u, pol, joinPass) >> kQuickType) & 1u) != 0;
+    }
+
     struct PassCount
     {
         int asked = 0, allowed = 0;

@@ -45,6 +45,7 @@ struct FakeEnv : Env {
     bool dlgVis = false;
     bool dlgFound = false;
     bool lifeDownV = false, lifeFrozenV = false, emGodV = false, ndDeadV = false, leadMine = false;
+    bool boxOpen = false;
     bool accept = true;
     bool teleportAccept = true;
     std::vector<std::string> calls;
@@ -174,6 +175,7 @@ struct FakeEnv : Env {
     bool emGodHeld() override { return emGodV; }
     bool ndDead() override { return ndDeadV; }
     bool leadLockMine() override { return leadMine; }
+    bool containerOpen() override { return boxOpen; }
     void dmgProtectUntil(double v) override { if (v > protect) protect = v; }
 
     bool hasLog(const std::string& sub) const {

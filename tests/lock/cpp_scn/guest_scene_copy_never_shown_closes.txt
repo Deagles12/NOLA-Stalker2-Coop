@@ -1,0 +1,17 @@
+role client
+flag lead 1
+flag ldhold 10
+flag ldown 1
+pawn 1000 317743 346860 618
+scene on
+view off
+interact none
+run 8000
+state
+scene off
+run 2800
+state
+run 600
+state
+run 10000
+state

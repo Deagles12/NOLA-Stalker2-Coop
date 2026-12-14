@@ -10,4 +10,8 @@ if errorlevel 1 exit /b 1
 cl /nologo /std:c++20 /EHsc /W4 /I..\..\src /Foout\ /Feout\test_qnote.exe test_qnote.cpp
 if errorlevel 1 exit /b 1
 out\test_qnote.exe ..\..\data\s2u_qnote.tsv ..\..\data\qmute_client.txt
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++20 /EHsc /W4 /I..\..\src /Foout\ /Feout\test_qbridge.exe test_qbridge.cpp
+if errorlevel 1 exit /b 1
+out\test_qbridge.exe ..\..\data\qmute_client.txt
 exit /b %errorlevel%

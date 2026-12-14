@@ -34,6 +34,8 @@ struct Act
     bool sim = false;
     bool fell = false;
     bool mk = false;
+    bool mut = false;
+    bool own = false;
     std::string mesh;
     double mh = 0;
     long long uid = 0;
@@ -595,6 +597,7 @@ class Fake : public Env
         std::string p = path;
         if (a->cc && (p == "/Script/Stalker2.ItemContainerInteractionComponent" || p == "/Script/Stalker2.ItemContainerHoldComponent")) return {o};
         if (a->lb && p == "/Script/Stalker2.DeadBody") return {o};
+        if (a->mut && p == "/Script/Stalker2.MutantLootInteractionComponent") return {o};
         return {};
     }
     bool compActive(Obj, bool&) override { return false; }
@@ -776,7 +779,11 @@ class Fake : public Env
         return true;
     }
 
-    bool isOwnBody(Obj) override { return false; }
+    bool isOwnBody(Obj o) override
+    {
+        Act* a = act(o);
+        return a && a->own;
+    }
     Obj targetPawn() override { return 0; }
     Obj puppetPawn() override { return 0; }
     bool bodySpawning() override { return false; }
@@ -1181,6 +1188,40 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         a.uid = (long long)num(w[6]);
         F.acts.push_back(a);
         F.byName[a.name] = (int)F.acts.size() - 1;
+    }
+    else if (c == "mutbody")
+    {
+        Act a;
+        a.name = "BP_AI_Bloodsucker_C_" + w[1];
+        a.cls = "BP_AI_Bloodsucker_C";
+        a.pos = {num(w[2]), num(w[3]), num(w[4])};
+        a.alive = w[5] == "1";
+        a.lb = true;
+        a.mut = true;
+        a.mh = 5000;
+        a.uid = (long long)num(w[6]);
+        F.acts.push_back(a);
+        F.byName[a.name] = (int)F.acts.size() - 1;
+    }
+    else if (c == "ownbody")
+    {
+        auto f = F.byName.find(w[1]);
+        if (f != F.byName.end()) F.acts[(size_t)f->second].own = w[2] == "1";
+    }
+    else if (c == "pawnlist")
+    {
+        auto f = F.byName.find(w[1]);
+        if (f != F.byName.end()) F.order.push_back(f->second);
+    }
+    else if (c == "actmh")
+    {
+        auto f = F.byName.find(w[1]);
+        if (f != F.byName.end()) F.acts[(size_t)f->second].mh = num(w[2]);
+    }
+    else if (c == "actinv")
+    {
+        auto f = F.byName.find(w[1]);
+        if (f != F.byName.end()) F.acts[(size_t)f->second].inv[w[2]] = (long long)num(w[3]);
     }
     else if (c == "send" || c == "remove")
     {

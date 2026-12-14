@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GD = os.environ.get("S2_ZONEKIT", r"D:\modding\zk_keep") + r"\Stalker2\Content\GameLite\GameData\QuestNodePrototypes"
+DLG = os.path.join(os.path.dirname(GD), "DialogPrototypes")
 PAKSRC = r"D:\SteamLibrary\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc"
 OUT = os.path.join(ROOT, "data", "qmute_client.txt")
 SEED = os.path.join(ROOT, "tools", "qmute_seed.txt")
@@ -62,6 +63,41 @@ def parse(path, out):
                 n["cq"] = v
             elif k in KEEP:
                 n[k] = v
+
+
+def bridges(root):
+    out = defaultdict(set)
+    for p in sorted(glob.glob(os.path.join(root, "**", "*.cfg"), recursive=True)):
+        st, chain, cond = [], "", []
+        with open(p, encoding="utf-8-sig", errors="replace") as f:
+            for ln in f:
+                if OPEN.match(ln):
+                    st.append(OPEN.match(ln).group(1))
+                    cond.append({})
+                    if len(st) == 1:
+                        chain = ""
+                    continue
+                if CLOSE.match(ln):
+                    c = cond.pop() if cond else {}
+                    name = st.pop() if st else ""
+                    if name == "CompletedNodeLauncherNames" and cond:
+                        cond[-1]["names"] = c.get("names", [])
+                    if c.get("ConditionType", "").endswith("::Bridge") and c.get("LinkedNodePrototypeSID") and chain:
+                        out[chain].add((c["LinkedNodePrototypeSID"], not any(c.get("names", []))))
+                    continue
+                dm = MEMBER.match(ln)
+                if dm and st and st[-1] == "CompletedNodeLauncherNames":
+                    cond[-1].setdefault("names", []).append(dm.group(1))
+                    continue
+                m = KV.match(ln)
+                if not m or not st:
+                    continue
+                k, v = m.groups()
+                if len(st) == 1 and k == "DialogChainPrototypeSID":
+                    chain = v
+                elif k in ("ConditionType", "LinkedNodePrototypeSID"):
+                    cond[-1][k] = v
+    return out
 
 
 def load(root):
@@ -172,11 +208,20 @@ def main():
     desc = {"S": "cena de dialogo sem NPC no no, o host abre e os clientes seguem", "T": "dialogo de NPC forcado, o host abre e os clientes seguem", "V": "cutscene de video ou sequencia, o host inicia e os clientes seguem"}
     for s in sorted(scn):
         rows.append("%s\t%s\t%s\n" % (scn[s], s, desc[scn[s]]))
+    reads = bridges(DLG)
+    nb = 0
+    for s in sorted(scn):
+        ch = nodes[s].get("DialogChainPrototypeSID", "")
+        for b, anypin in sorted(reads.get(ch, ())):
+            if anypin and b in nodes and nodes[b]["t"] == "Technical" and nodes[b]["q"] in muted:
+                rows.append("B\t%s\t%s\tcondicao Bridge do dialogo le um no de missao so do host: o cliente roda o no antes da cena se o host ja passou\n" % (s, b))
+                nb += 1
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(rows)
 
     fam = Counter(v if not v.startswith("dentro") else "dentro" for v in muted.values())
     print("%d quest nodes, %d quests, live %d, muted %d %s, frontier containers %d, SetDialog %d, scenes %s -> %s" % (len(nodes), len(quests), len(live), len(muted), dict(fam), len(frontier), len(dlg), dict(Counter(scn.values())), OUT))
+    print("B rows (scene dialog reads a host-only node by a Bridge condition): %d" % nb)
     print("seed %d: covered %d, uncovered %d %s; frontier not in seed %d %s" % (len(seed), len(seed) - len(uncovered), len(uncovered), uncovered[:8], len(extra_front), extra_front[:8]))
     print("NOLA paksrc nodes inside muted quests (dir, suffix): " + " ".join("%s/%s=%d" % (k[0], k[1], v) for k, v in sorted(inside.items())))
 

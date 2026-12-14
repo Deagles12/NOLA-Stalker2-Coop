@@ -1031,6 +1031,127 @@ static void test_cine_god_handoff() {
     CHECK(!T.godHeld());
 }
 
+static void runBoxCineFt(FakeEnv& e, Travel& T) {
+    e.flags["cine"] = 1;
+    e.flags["tpfloor"] = 1;
+    e.pos = {49267, 54824, 16};
+    e.hasRemote = true;
+    e.remote = {49267, 54824, 16, 0, true, e.t};
+    e.x1["V"] = "0,2,c,0";
+    T.tickA();
+    T.tickB();
+    e.boxOpen = true;
+    e.advance(0.1);
+    T.tickA();
+    T.tickB();
+    e.remote = {66867, 54824, 16, 0, true, e.t};
+    e.x1["V"] = "0,3,c,0";
+    e.advance(0.1);
+    e.remote.recv = e.t;
+    T.tickA();
+    T.tickB();
+    for (int i = 0; i < 50; ++i) {
+        e.advance(1.0);
+        e.remote.recv = e.t;
+        T.tickA();
+        T.tickB();
+        T.leashCheck(e.remote, e.pos);
+    }
+}
+
+static void test_box_holds_cine_pull() {
+    FakeEnv e;
+    Travel T(&e);
+    runBoxCineFt(e, T);
+    CHECK(e.hasLog("host teleportado (#3)"));
+    CHECK(e.hasLog("pedido box_park parada [caixa aberta] -> efetiva parada"));
+    CHECK(e.hasLog("pedido cine 25 m RECUSADO (coleira parada por box_park)"));
+    CHECK(!e.hasLog("sigo ja"));
+    CHECK(!e.hasLog("COLEIRA FORA"));
+    CHECK(!T.tpf().job);
+    CHECK(!e.hasCall("src"));
+    CHECK(e.teleportTries == 0);
+    CHECK(e.pos.x == 49267 && e.pos.y == 54824);
+    e.boxOpen = false;
+    e.advance(0.1);
+    e.remote.recv = e.t;
+    T.tickA();
+    T.tickB();
+    CHECK(e.hasLog("fim box_park (caixa fechada)"));
+    CHECK(e.hasLog("host a 176 m -> sigo ja (coleira 25 m por 6 s)"));
+    T.leashCheck(e.remote, e.pos);
+    CHECK(e.hasLog("COLEIRA FORA"));
+    CHECK(T.tpf().job.has_value());
+    CHECK(e.hasLog("tpfloor: coleira (#1): streaming em"));
+    dump("box_cine", e);
+}
+
+static void test_box_off_old_pull() {
+    FakeEnv e;
+    e.flags["tpbox"] = 0;
+    Travel T(&e);
+    runBoxCineFt(e, T);
+    CHECK(!e.hasLog("box_park"));
+    CHECK(e.hasLog("-> sigo ja (coleira 25 m por 6 s)"));
+    CHECK(e.hasLog("COLEIRA FORA"));
+    CHECK(e.teleportTries + static_cast<int>(e.hasCall("src")) > 0);
+    dump("box_off", e);
+}
+
+static void test_box_holds_ft_follow() {
+    FakeEnv e;
+    e.flags["ftfollow"] = 1;
+    e.pos = {0, 0, 0};
+    e.hasRemote = true;
+    e.remote = {665202, 617990, 252, 0, false, e.t};
+    e.boxOpen = true;
+    Travel T(&e);
+    e.x1["FT"] = "7,sultansk,665202,617990,252," + std::to_string(e.unixTime());
+    T.tickB();
+    CHECK(e.hasLog("seguir segurado: estou em caixa aberta (na fila)"));
+    CHECK(!T.ft().fol);
+    CHECK(!e.hasLog("pedido ft 30 m"));
+    e.boxOpen = false;
+    e.advance(0.3);
+    e.remote.recv = e.t;
+    T.tickB();
+    CHECK(e.hasLog("caixa aberta acabou -> sigo agora"));
+    CHECK(T.ft().fol.has_value());
+    CHECK(e.hasLog("pedido ft 30 m (1 s) [sultansk] -> efetiva 30 m"));
+}
+
+static void test_box_holds_tpf_wait() {
+    FakeEnv e;
+    e.flags["tpfloor"] = 1;
+    e.flags["tpfit"] = 1;
+    e.pos = {0, 0, 0};
+    e.hasRemote = true;
+    e.remote = {100000, 0, 500, 90, true, e.t};
+    e.stream = 1;
+    Travel T(&e);
+    e.advance(0.1);
+    T.tickB();
+    Remote r = e.remote;
+    T.leashCheck(r, e.pos);
+    CHECK(T.tpf().job.has_value() && T.tpf().job->stage == "wait");
+    e.boxOpen = true;
+    for (int i = 0; i < 200; ++i) {
+        e.advance(1.1);
+        e.remote.recv = e.t;
+        T.tickB();
+    }
+    CHECK(T.tpf().job.has_value() && T.tpf().job->stage == "wait");
+    CHECK(!e.hasLog("teleporte apos"));
+    CHECK(!e.hasLog("desisti"));
+    CHECK(e.pos.x == 0);
+    e.boxOpen = false;
+    e.advance(1.1);
+    e.remote.recv = e.t;
+    T.tickB();
+    CHECK(e.hasLog("teleporte apos"));
+    CHECK(e.pos.x == 100000);
+}
+
 int main() {
     test_tsv();
     test_ismain();
@@ -1067,6 +1188,10 @@ int main() {
     test_cfall_cfollow();
     test_ft_off();
     test_client_ft_park();
+    test_box_holds_cine_pull();
+    test_box_off_old_pull();
+    test_box_holds_ft_follow();
+    test_box_holds_tpf_wait();
     std::cout << "pass=" << g_pass << " fail=" << g_fail << "\n";
     return g_fail ? 1 : 0;
 }

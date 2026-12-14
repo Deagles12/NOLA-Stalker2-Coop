@@ -46,6 +46,7 @@ R copyctx 0
 > run 500
 L 2600 NOLA vend: 96 vendedores em s2u_vendor.lua
 L 2600 NOLA lead: trava #1 tomada (dlg em 432508,531624,187): este lado lidera, o outro segue
+L 2600 NOLA cena: a cena do host acabou com um dialogo deste jogador aberto: nada fechado (qsceneorph)
 O 2600 #LK:c,1,1700000002,dlg,432508,531624,187
 > state
 S mine=1 peer=0 owner=client

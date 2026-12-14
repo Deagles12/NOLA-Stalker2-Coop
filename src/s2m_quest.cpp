@@ -3068,7 +3068,7 @@ namespace s2m_quest
             Qs& Q = S.qs;
             auto t = words(full);
             if (!t.empty() && t[0] == "s2q") t.erase(t.begin());
-            if (!host() && !t.empty() && (t[0] == "G" || t[0] == "J" || t[0] == "N" || t[0] == "W" || t[0] == "X" || t[0] == "Z" || copyKind(t[0]))) return;
+            if (!host() && !t.empty() && (t[0] == "G" || t[0] == "J" || t[0] == "N" || t[0] == "W" || t[0] == "X" || t[0] == "Z" || t[0] == "K" || copyKind(t[0]))) return;
             try
             {
                 std::optional<std::string> ms;
@@ -3099,7 +3099,7 @@ namespace s2m_quest
                 e = kind + "," + t[1] + "," + t[2] + "," + t[3] + "," + (t.size() >= 5 ? t[4] : std::string("-"));
                 has = true;
             }
-            else if ((kind == "N" || kind == "W" || kind == "X" || kind == "Z" || copyKind(kind)) && t.size() >= 2)
+            else if ((kind == "N" || kind == "W" || kind == "X" || kind == "Z" || kind == "K" || copyKind(kind)) && t.size() >= 2)
             {
                 e = kind + "," + t[1];
                 has = true;
@@ -3125,6 +3125,7 @@ namespace s2m_quest
                     return;
                 }
             }
+            if (host() && kind == "K" && fl("qcopyend", 1) != 1) return;
             const bool zk = kind == "Z";
             if (zk && (fl("qhact", 1) != 1 || fl("qlisten", 1) != 1)) return;
             if (host() && copyKind(kind) && fl("qhostcopy", 1) == 1)
@@ -3565,6 +3566,27 @@ namespace s2m_quest
                 return R;
             };
             if (kind == "Z") return ret(-1, std::string("fim de ouvinte: so o log do host usa (qhact)"));
+            if (kind == "K")
+            {
+                if (fl("qcopyend", 1) != 1) return ret(-1, std::string("fim de copia desligado (qcopyend=0)"));
+                if (fl("qnode", 0) != 1 || !sid || *sid == "-") return ret(-1, std::string("fim de copia sem o pak do cliente (qnode=0)"));
+                if (!E->aa_present()) return ret(0, std::string("CustomConsoleManagerAA ausente"));
+                // Live 2026-12-13 (pair 2, E11_MQ03_PlayPostProcess_S2C): XEndQuestNodeBySID marks a PlayPostProcess node
+                // finished but leaves its fade on screen (joiner black in the Himzavod cage). The stock graph stops it by
+                // exclusion (excluding launcher), and XExcludeQuestNodeBySID clears the fade at once. Exclude first; end
+                // only if the exclude call fails.
+                std::string e;
+                int r = E->aa("XExcludeQuestNodeBySID", *sid + "_S2C", e);
+                const char* how = "excluido";
+                if (r != call_ok && r != mgr_missing)
+                {
+                    e.clear();
+                    r = E->aa("XEndQuestNodeBySID", *sid + "_S2C", e);
+                    how = "encerrado (exclusao falhou)";
+                }
+                if (r != call_ok) return thrown(r == mgr_missing ? std::string("CustomConsoleManagerAA ausente") : e);
+                return ret(1, "fim de " + *sid + "_S2C: " + how + " (o grafo do host encerrou o no)");
+            }
             if (kind == "H" && fl("qhact", 1) == 1 && fl("qlisten", 1) == 1) return ret(-1, std::string("ouvinte H iniciado pelo conjunto ativo do host (qhact)"));
             if (qiSkip(sid)) return ret(-1, std::string("item de missao fica so no host (qitem)"));
             if (fl("natnpc", 0) == 1 && sid)
@@ -3666,7 +3688,7 @@ namespace s2m_quest
             std::string k = f.empty() ? std::string() : f[0];
             try
             {
-                if (k == "N" || k == "W" || k == "X" || copyKind(k)) return questApplyI(k, std::nullopt, std::nullopt, std::nullopt, at(1), live);
+                if (k == "N" || k == "W" || k == "X" || k == "K" || copyKind(k)) return questApplyI(k, std::nullopt, std::nullopt, std::nullopt, at(1), live);
                 return questApplyI(k, at(1), at(2), at(3), at(4), live);
             }
             catch (const std::exception& x)

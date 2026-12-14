@@ -16,8 +16,10 @@
 #include "s2x_hot.h"
 
 #include "s2m_bodies.h"
+#include "s2m_qbridge_logic.h"
 #include "s2m_qnote_logic.h"
 #include "s2m_solo_logic.h"
+#include "s2m_text.h"
 #include "s2x.h"
 
 extern "C" bool s2m_lock_dialog_shown();
@@ -231,10 +233,14 @@ namespace
     };
     std::unordered_map<std::wstring, ScnRow> g_scn;
     std::wstring g_scAllow;
+    s2m_qbridge::Allow g_bnAllow;
+    std::vector<std::wstring> g_bnRan;
     std::vector<std::wstring> g_scEv;
+    s2m_qbridge::Table g_bn;
+    std::unordered_set<std::string> g_bnDone;
     bool g_snLogged = false;
     volatile LONG g_scHost = 0, g_scActive = 0, g_scHostOpen = 0, g_snSeen = 0;
-    volatile LONGLONG g_scEndMs = 0; // when a followed (non-video) host scene last ended, x0::now() ms
+    volatile LONGLONG g_scEndMs = 0;
     std::unordered_map<std::wstring, std::string> g_nt;
     std::vector<std::string> g_ntEv;
     volatile LONG g_ntHost = 0;
@@ -327,6 +333,12 @@ namespace
                     ReleaseSRWLockExclusive(&g_mlk);
                 }
             }
+            if (sidOk && g_scHost && g_bn.is_node(std::string(s.begin(), s.end())))
+            {
+                AcquireSRWLockExclusive(&g_mlk);
+                g_bnDone.insert(std::string(s.begin(), s.end()));
+                ReleaseSRWLockExclusive(&g_mlk);
+            }
             if (sidOk && g_ntHost)
             {
                 auto nt = g_nt.find(s);
@@ -364,9 +376,14 @@ namespace
             }
             if (hit && sidOk && g_scActive)
             {
-                AcquireSRWLockShared(&g_mlk);
+                AcquireSRWLockExclusive(&g_mlk);
                 bool al = s == g_scAllow;
-                ReleaseSRWLockShared(&g_mlk);
+                if (!al && g_bnAllow.pass(s))
+                {
+                    al = true;
+                    if (g_bnRan.size() < 64) g_bnRan.push_back(s);
+                }
+                ReleaseSRWLockExclusive(&g_mlk);
                 if (al) hit = false;
             }
             if (hit)
@@ -385,6 +402,22 @@ namespace
         reinterpret_cast<StartNodeFn>(g_snTr)(sm, q, n);
     }
 
+    using QuickLoadFn = void (*)(uint64_t);
+    uint64_t g_qlTr = 0;
+    volatile LONG g_qlNo = 0;
+
+    void ql_detour(uint64_t self)
+    {
+        if (!solo::quickload_ok(g_pol, g_joinPass != 0, x0::fi("qlblock", 1) == 1))
+        {
+            InterlockedIncrement(&g_qlNo);
+            return;
+        }
+        reinterpret_cast<QuickLoadFn>(g_qlTr)(self);
+    }
+
+    Hook g_hQl{"QuickLoadIPU::vf_90", 0x6b3fb56, {0x56, 0x57, 0x48, 0x83, 0xec, 0x38, 0x48, 0x8b, 0x05, 0x5d, 0x9f, 0x34, 0x03, 0x48, 0x31, 0xe0, 0x48, 0x89, 0x44, 0x24, 0x30},
+               &g_qlTr, (uint64_t)&ql_detour};
     Hook g_hCs{"CanSaveNow", 0xe44e3c, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00, 0x44, 0x0f, 0x29, 0x84, 0x24, 0xc0, 0x00},
                &g_csTr, (uint64_t)&cs_detour};
     Hook g_hW1{"SaveTypesFromDifficulty", 0x361bea0, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xd6, 0x48, 0x89, 0xcf, 0x48, 0x8b, 0x05, 0x0c, 0xdc, 0x86, 0x06},
@@ -561,6 +594,7 @@ namespace
                 g_mdSet.insert(lower_w(f[1]));
             }
             else if (f[0] == "S" || f[0] == "T" || f[0] == "V") g_scn[lower_w(f[1])] = ScnRow{std::wstring(f[1].begin(), f[1].end()), f[0][0]};
+            else g_bn.row(f);
         }
         return !g_mn.empty() || !g_mq.empty();
     }
@@ -572,8 +606,10 @@ namespace
         bool w1 = cs && hook(g_hW1);
         bool w2 = cs && hook(g_hW2);
         bool iv = hook(g_hIv);
+        bool ql = hook(g_hQl);
         g.saveOk = cs;
-        x0::logf("NOLA solo: ganchos de save CanSaveNow=%s tipos=%s/%s intervalo do autosave=%s", cs ? "ok" : "FALHOU", w1 ? "ok" : "FALHOU", w2 ? "ok" : "FALHOU", iv ? "ok" : "FALHOU");
+        x0::logf("NOLA solo: ganchos de save CanSaveNow=%s tipos=%s/%s intervalo do autosave=%s carga rapida=%s", cs ? "ok" : "FALHOU", w1 ? "ok" : "FALHOU", w2 ? "ok" : "FALHOU", iv ? "ok" : "FALHOU",
+                 ql ? "ok" : "FALHOU");
         bool data = load_muted();
         std::string nt;
         if (x0::data("s2u_qnote.tsv", nt))
@@ -585,8 +621,8 @@ namespace
         bool rel = eq_seh(exe() + kSidRelease, kRelPro, sizeof kRelPro);
         bool sn = data && rel && hook(g_hSn);
         g.muteOk = sn;
-        x0::logf("NOLA solo: mute de missoes do cliente %s (qmute_client.txt: %d missoes so do host, %d nos, %d sufixos de relato, %d SetDialog encerrados a cada carga%s)", sn ? "pronto" : "NAO instalado",
-                 (int)g_mq.size(), (int)g_mn.size(), (int)g_mp.size(), (int)g_md.size(), rel ? "" : ", liberador de SID com bytes diferentes");
+        x0::logf("NOLA solo: mute de missoes do cliente %s (qmute_client.txt: %d missoes so do host, %d nos, %d sufixos de relato, %d SetDialog encerrados a cada carga, %d cenas com %d nos de ponte%s)", sn ? "pronto" : "NAO instalado",
+                 (int)g_mq.size(), (int)g_mn.size(), (int)g_mp.size(), (int)g_md.size(), (int)g_bn.scenes.size(), (int)g_bn.nodes.size(), rel ? "" : ", liberador de SID com bytes diferentes");
     }
 
     struct Scene
@@ -622,6 +658,38 @@ namespace
         x0::logf("NOLA cena: %s", s);
     }
 
+    void bridge_apply(x0::Ref aa, const std::string& scene, const char* fld)
+    {
+        std::vector<std::string> ns = s2m_qbridge::accept(g_bn, scene, fld ? fld : "");
+        const auto* all = g_bn.of(scene);
+        if (!all) return;
+        AcquireSRWLockExclusive(&g_mlk);
+        std::vector<std::wstring> lw;
+        for (auto& n : ns) lw.push_back(lower_w(n));
+        g_bnAllow.arm(lw);
+        ReleaseSRWLockExclusive(&g_mlk);
+        for (auto& n : ns)
+        {
+            std::wstring w(n.begin(), n.end());
+            x0::Call c(aa, L"XStartQuestNodeBySID");
+            c.s(L"SID", w);
+            bool ok = c.run();
+            x0::logf("NOLA qbridge: cena %s: o no de ponte %s ja passou no host: roda aqui antes da cena (condicao Bridge do dialogo igual ao host) ok=%d", scene.c_str(), n.c_str(), ok ? 1 : 0);
+        }
+        if (ns.size() < all->size())
+            x0::logf("NOLA qbridge: cena %s: %d de %d nos de ponte nao passaram no host: ficam sem rodar aqui", scene.c_str(), (int)(all->size() - ns.size()), (int)all->size());
+    }
+
+    void bridge_drain()
+    {
+        std::vector<std::wstring> ran;
+        AcquireSRWLockExclusive(&g_mlk);
+        ran.swap(g_bnRan);
+        ReleaseSRWLockExclusive(&g_mlk);
+        for (auto& s : ran)
+            x0::logf("NOLA qbridge: o no de ponte %ls comecou aqui (inicio passou pelo mute do cliente)", s.c_str());
+    }
+
     void scene_end(const char* why)
     {
         if (!g_sc.node.empty())
@@ -638,11 +706,15 @@ namespace
         }
         g_sc.node.clear();
         g_sc.sawOpen = false;
+        AcquireSRWLockExclusive(&g_mlk);
+        g_bnAllow.clear();
+        ReleaseSRWLockExclusive(&g_mlk);
         if (InterlockedExchange(&g_scActive, 0)) InterlockedExchange64(&g_scEndMs, (LONGLONG)(x0::now() * 1000));
     }
 
     void scene_tick()
     {
+        bridge_drain();
         const bool on = x0::coop() && x0::fi("qscene", 1) == 1 && g.muteOk;
         const bool host = on && x0::is_host();
         InterlockedExchange(&g_scHost, host && !g_scn.empty() ? 1 : 0);
@@ -720,12 +792,13 @@ namespace
         }
         long long ep = 0;
         int seq = 0, open = 0, alive = -1;
-        char nd[160] = {};
-        if (std::sscanf(t.c_str(), "%lld,%d,%159[^,],%d,%d", &ep, &seq, nd, &open, &alive) < 4)
+        std::string ndS, br;
+        if (s2m_qbridge::parse(t, ep, seq, ndS, open, alive, br) < 4)
         {
             sc_why("tag QS recebida mas ilegivel");
             return;
         }
+        const char* nd = ndS.c_str();
         if (ep != g_sc.rxEp || seq != g_sc.rxSeq || open != g_sc.rxOpen || alive != g_sc.rxAlive)
         {
             g_sc.rxEp = ep;
@@ -773,6 +846,7 @@ namespace
             InterlockedExchange(&g_scActive, 1);
             x0::Ref aa = x0::first_of(L"CustomConsoleManagerAA");
             bool ok = false;
+            if (aa && x0::fi("qbridge", 1) == 1) bridge_apply(aa, a, br.c_str());
             if (aa)
             {
                 x0::Call c(aa, L"XStartQuestNodeBySID");
@@ -804,13 +878,19 @@ namespace
     std::string scene_out()
     {
         if (!g_scHost || g_sc.hSeq <= 0) return {};
-        char b[256];
-        std::snprintf(b, sizeof b, "%lld,%d,%s,%d,%d", g_sc.epoch, g_sc.hSeq, g_sc.hNode.c_str(), g_scHostOpen ? 1 : 0, g_sc.hSt != 0 ? 1 : 0);
+        std::string br;
+        if (x0::fi("qbridge", 1) == 1)
+        {
+            AcquireSRWLockShared(&g_mlk);
+            br = s2m_qbridge::field(g_bn, g_sc.hNode, g_bnDone);
+            ReleaseSRWLockShared(&g_mlk);
+        }
+        std::string b = s2m_qbridge::tag(g_sc.epoch, g_sc.hSeq, g_sc.hNode, g_scHostOpen ? 1 : 0, g_sc.hSt != 0 ? 1 : 0, br);
         static std::string last;
         if (last != b)
         {
             last = b;
-            x0::logf("NOLA cena: host publica a tag QS aos clientes: %s", b);
+            x0::logf("NOLA cena: host publica a tag QS aos clientes: %s", b.c_str());
         }
         return b;
     }
@@ -891,6 +971,13 @@ namespace
             x0::log("NOLA solo: inicio de no calado no cliente: " + narrow(m.sid) + " (missao " + (m.quest.empty() ? std::string("?") : narrow(m.quest)) + ") motivo: " +
                     (m.byQuest ? why : "no da lista: " + why) + extra);
         }
+        LONG qn = InterlockedExchange(&g_qlNo, 0);
+        if (qn > 0)
+        {
+            x0::logf("NOLA solo: quick load (F8) blocked on the co-op guest (%d press(es)): the guest never writes a quick save in co-op (save types 0x%x), so the newest quick save holds a character from outside this session (qlblock=1)",
+                     (int)qn, solo::eff_mask(~0u, g_pol, g_joinPass != 0) & 0xffff);
+            x0::ui_msg("s2m_solo_ql", nola_text::tx(nola_text::T::say_quickload_off), 6);
+        }
         LONG lost = InterlockedExchange(&g_mlogLost, 0);
         if (lost > 0) x0::logf("NOLA solo: %d inicios calados sem linha propria (fila cheia)", (int)lost);
         LONG mn = g_muteN;
@@ -927,7 +1014,6 @@ extern "C" bool s2m_solo_scene_take()
     return g_scActive != 0;
 }
 
-// A dialog that opens while a followed host scene runs or within sec after it ended is the host's copy.
 extern "C" bool s2m_solo_scene_recent(double sec)
 {
     if (g_scActive) return true;

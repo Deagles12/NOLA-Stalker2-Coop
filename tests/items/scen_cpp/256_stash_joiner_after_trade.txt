@@ -1,0 +1,35 @@
+# Issue 114: the joiner traded first (a hidden InventoryNew stays alive, wstale) and then uses the player stash; with lockwin=1 the stash window is seen, the joiner's put and take reach the host book and box, the joiner's copy keeps the put item and the taken item is not given back
+nodes 2
+@all flag sstash 1
+@all flag ssbox 1
+@all flag ssstrict 1
+@all flag ssreal 1
+@all flag csave 1
+@all flag locks 1
+@all flag itake 1
+@all flag ground 0
+@all flag lockwin 1
+@all look 1
+@all nodeapply 1
+@all me 5000 100 0
+@all cont BP_PlayerStash_C 1 5100 100 0
+@all ainv BP_PlayerStash_C_1 Bandage 5
+@all ainv BP_PlayerStash_C_1 Vodka 2
+run 30
+mark based
+@all book
+@c1 wstale 1
+@c1 myinv Medkit 3
+@c1 open BP_PlayerStash_C_1
+@c1 vis 1
+run 1
+@c1 put BP_PlayerStash_C_1 Medkit 3
+@c1 take BP_PlayerStash_C_1 Vodka 2
+run 0.5
+@c1 vis 0
+@c1 open -
+run 20
+mark joiner-closed
+@all book
+@all inv BP_PlayerStash_C_1
+@c1 mine

@@ -76,7 +76,7 @@ double g_kind = -1;
 int g_props = -1;
 int g_dupfix = -1;
 int g_clsbind = -1;
-        int g_ci = -1, g_cs = -1, g_nv = -1, g_qg = -1, g_fd = -1, g_da = -1, g_hk = -1, g_dk = -1, g_dp = -1, g_il = -1, g_ck = -1, g_wd = -1, g_rh = -1, g_far = -1;
+        int g_ci = -1, g_cs = -1, g_nv = -1, g_qg = -1, g_fd = -1, g_da = -1, g_hk = -1, g_dk = -1, g_dp = -1, g_dl = -1, g_il = -1, g_ck = -1, g_wd = -1, g_rh = -1, g_far = -1;
         double g_farDead = -1;
 
         uint64_t addr(const Ref& r) { return r.valid() ? r.address() : 0; }
@@ -544,6 +544,13 @@ int g_clsbind = -1;
                 g_dp = dp;
                 s2nat::cfg_deadpos(dp);
                 logf("NOLA natdeadpos: natdeadpos=%d (1 = the host sends the pelvis position of a dead NPC, a client dead copy lying farther than its body length from it is re-made at the host corpse, a local actor flagged Garbage or Unreachable is no local body so a copy lost far away is re-made, and a released dead copy is hidden; 0 = old behaviour)", dp);
+            }
+            int dl = fi("natdeadlive", 1) == 1 ? 1 : 0;
+            if (dl != g_dl)
+            {
+                g_dl = dl;
+                s2nat::cfg_deadlive(dl);
+                logf("NOLA natdeadlive: natdeadlive=%d (1 = on the client a dead local body (same uid or same quest guid) is not the body of a host NPC that is alive on the host: it is hidden and the host NPC gets its copy, so a host NPC whose local twin the client killed (hidnpc) or lost is no longer invisible; 0 = old rule, the dead local body keeps the row and no copy is made)", dl);
             }
             int wd = fi("natwide", 1) == 1 ? 1 : 0;
             if (wd != g_wd)

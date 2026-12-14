@@ -985,6 +985,16 @@ static void t_deadpos()
     CHECK(s2nmc::dead_row_pos(true, a, p, true).x == 15 && s2nmc::dead_row_pos(true, a, p, false).x == 10 && s2nmc::dead_row_pos(false, a, p, true).x == 10, "deadpos: a dead row carries the pelvis, a live row the actor");
 }
 
+static void t_deadlive()
+{
+    CHECK(!s2nmc::dead_local_is_body(true, true, false), "deadlive: a dead local body is not the body of a host NPC alive on the host (#98 Burer uid 2349 / local 1630 killed by hidnpc, #121 Bayun uid 2883)");
+    CHECK(!s2nmc::dead_local_is_body(true, false, true), "deadlive: a dead local body hidden for a live host NPC stays no body after the host NPC dies, the copy dies at the host corpse");
+    CHECK(s2nmc::dead_local_is_body(true, false, false), "deadlive: a dead host row still takes the dead local body with its loot (natfd rule kept)");
+    CHECK(s2nmc::dead_local_is_body(false, true, false) && s2nmc::dead_local_is_body(false, false, true), "deadlive: natdeadlive=0 keeps the old rule, every dead local body is the body");
+    CHECK(s2nmc::dead_live_rehide(true, false), "deadlive: a hidden-for-live dead body found visible again (game death sequence unhid it, live Spark uid 2227 2026-12-13) is hidden again");
+    CHECK(!s2nmc::dead_live_rehide(true, true) && !s2nmc::dead_live_rehide(false, false), "deadlive: no re-hide when still hidden or not hidden for a live host NPC");
+}
+
 static void t_dead_mutant_audio()
 {
     s2nmc::DeadMutantAudio audio;
@@ -1609,6 +1619,7 @@ int main()
     t_clsbind();
     t_uidnm();
     t_deadpos();
+    t_deadlive();
     t_dead_mutant_audio();
     t_corpse_restore();
     t_hotdead();

@@ -276,6 +276,7 @@ namespace
         int natfd = 1;
         int natdeadall = 1;
         int natdeadpos = 1;
+        int natdeadlive = 1;
         int natlegs = 1;
         int natmbh = 1;
         int natqgsafe = 1;
@@ -1528,6 +1529,9 @@ namespace
     int32_t g_asUuid = 0x173000;
     int g_asLeft = 0;
     std::set<std::pair<UObject*, int32_t>> g_dupDeadHid;
+    std::unordered_set<UObject*> g_deadLiveHid;
+    int g_deadLiveN = 0;
+    int g_deadLiveReN = 0;
     int g_asN = 0, g_asDone = 0, g_asTo = 0, g_asFail = 0, g_asSync = 0, g_asWaitN = 0;
     double g_asWait = 0, g_asWaitMax = 0;
     auto resident(const std::wstring& path) -> UObject*
@@ -7504,6 +7508,23 @@ namespace
         if (C.natdeadpos && local_garbage(r)) { ++K.garbRej; return PK_NONE; }
         if (s2nmc::cls_other(C.natclsbind != 0, row_cls(e.h), cls_of(r))) return PK_NONE;
         if (pid_other(e, r)) return PK_NONE;
+        if (!alive_of(r) && !s2nmc::dead_local_is_body(C.natdeadlive != 0, (e.h.fl & 1) != 0, g_deadLiveHid.count(r) > 0))
+        {
+            if (g_deadLiveHid.insert(r).second)
+            {
+                set_hidden(r, true);
+                ++g_deadLiveN;
+                logl("NOLA natdeadlive: host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") is alive on the host, local body " + w2u(r->GetName()) + " (uid " + std::to_string(guid_of(r)) + (vq ? ", same quest guid " + e.h.qg : std::string(", same uid")) +
+                     ") is dead here: it is not the body of this NPC, hidden, the host NPC gets its copy #" + std::to_string(g_deadLiveN));
+            }
+            else if (s2nmc::dead_live_rehide(true, prop_bool(r, STR("bHidden"), true)))
+            {
+                // the game's own death sequence (ragdoll / death body) can finish after the hide above and show the body again: a visible duplicate corpse next to the live copy (INV dup_visible_corpse)
+                set_hidden(r, true);
+                if (++g_deadLiveReN <= 20) logl("NOLA natdeadlive: local body " + w2u(r->GetName()) + " of host uid=" + std::to_string(e.h.uid) + " was shown again by the game after the hide: hidden again #" + std::to_string(g_deadLiveReN));
+            }
+            return PK_NONE;
+        }
         e.qgAd = vq;
         a = r;
         if (!alive_of(r)) return PK_DEAD;
@@ -10507,6 +10528,7 @@ namespace s2nat
     void cfg_hotkeep(int on) { C.nathotkeep = on ? 1 : 0; }
     void cfg_deadkeep(int on) { C.natdeadkeep = on ? 1 : 0; }
     void cfg_deadpos(int on) { C.natdeadpos = on ? 1 : 0; }
+    void cfg_deadlive(int on) { C.natdeadlive = on ? 1 : 0; }
     void gc_keep(std::vector<uint64_t>& out)
     {
         std::vector<std::pair<bool, uint64_t>> v;

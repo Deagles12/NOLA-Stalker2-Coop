@@ -346,6 +346,10 @@ bool World::load()
     return load_tables(env_, tab_);
 }
 
+// an object still being built by a world load reads exactly the world origin: its key "0,0,0" would match any other
+// unplaced object, and a call on it (ForceOpenDoor) reads members that are not set yet (client crash, AV at +0x50)
+bool World::placed(const Vec3& q) { return std::fabs(q.x) >= 100 || std::fabs(q.y) >= 100 || std::fabs(q.z) >= 100; }
+
 std::string World::key_of(const Vec3& q) const { return fmt("%.0f,%.0f,%.0f", q.x / 10, q.y / 10, q.z / 10); }
 
 bool World::key_parts(const std::string& k, std::string& p, long& x, long& y, long& z) const
@@ -417,7 +421,7 @@ Ref World::key_find(const std::vector<Ref>& objs, const std::string& k)
 bool World::door_key(Ref o, std::string& k)
 {
     Vec3 q;
-    if (!env_.location(o, q)) return false;
+    if (!env_.location(o, q) || !placed(q)) return false;
     k = key_of(q);
     return true;
 }
@@ -761,16 +765,23 @@ void World::door_tick()
     double r2 = dr * dr;
     std::vector<Ref> doors;
     env_.list_class("DoorView", doors);
+    int origin = 0;
     for (Ref o : doors)
     {
         if (!env_.valid(o)) continue;
         Vec3 q;
         if (!env_.location(o, q)) continue;
+        if (!placed(q)) { ++origin; continue; }
         if (d2xy(q, lpos) > r2) continue;
         std::string k = key_of(q);
         if (lon) lock_scan(o, k, now);
         D.near.emplace_back(o, k);
         door_leaf(o, k, now);
+    }
+    if (origin != D.origin_seen)
+    {
+        if (origin > 0) env_.log(fmt("NOLA door: %d porta(s) na origem do mundo (0,0,0: ainda nao posicionada pelo load): sem chave, nada enviado nem aplicado", origin));
+        D.origin_seen = origin;
     }
 }
 
@@ -1018,7 +1029,7 @@ bool World::dg_find(const std::string& k, Ref& found, std::string& fname)
         std::string n = dg_name(o);
         if (n.empty()) continue;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
+        if (!env_.location(o, q) || !placed(q)) continue;
         std::string ck = key_of(q);
         auto h = B.home.find(n);
         if ((h != B.home.end() && h->second == k) || (h == B.home.end() && ck == k))
@@ -1050,7 +1061,7 @@ bool World::dg_alive(const std::string& name, bool has_pos, double x, double y)
         if (dg_name(o) != name) continue;
         if (!has_pos) return true;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
+        if (!env_.location(o, q) || !placed(q)) continue;
         if ((q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) <= 500.0 * 500.0) return true;
     }
     return false;
@@ -1240,7 +1251,7 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
         auto ct = B.cls.find(name);
         if (ct != B.cls.end() && ct->second.k == "movable") continue;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
+        if (!env_.location(o, q) || !placed(q)) continue;
         double dx = q.x - lpos.x, dy = q.y - lpos.y;
         if (dx * dx + dy * dy > r2) continue;
         DCls c = ct != B.cls.end() ? ct->second : dg_info(o, name);
@@ -1742,7 +1753,7 @@ void World::ien_scan(double now, const Vec3& lpos)
     {
         if (!env_.valid(o)) continue;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
+        if (!env_.location(o, q) || !placed(q)) continue;
         if (d2xy(q, lpos) > r2) continue;
         if (qobj::skip_sync(qobj_on(), env_.quest_obj(o))) continue;
         bool en = false;
@@ -1873,7 +1884,7 @@ void World::qobj_tick(double now)
         {
             if (!env_.valid(o) || !env_.quest_obj(o)) continue;
             Vec3 q;
-            if (!env_.location(o, q)) continue;
+            if (!env_.location(o, q) || !placed(q)) continue;
             std::string k = key_of(q);
             qobj::ObjState s;
             qobj_read(o, s);
@@ -2036,7 +2047,7 @@ void World::anom_refresh(double now, const Vec3& pp)
         auto row = tab_.anomaly.find(c);
         if (row == tab_.anomaly.end()) continue;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
+        if (!env_.location(o, q) || !placed(q)) continue;
         if ((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) >= R * R) continue;
         Vec3 s{1, 1, 1};
         Vec3 s2;
@@ -2267,7 +2278,7 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                 if (!env_.valid(o)) continue;
                 if (first_token(env_.full_name(o)) != c) continue;
                 Vec3 q;
-                if (!env_.location(o, q)) continue;
+                if (!env_.location(o, q) || !placed(q)) continue;
                 double d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) + (q.z - z) * (q.z - z);
                 if (d < bd) { best = o; bd = d; }
             }
@@ -2484,7 +2495,7 @@ void World::amove_client(double now)
                 if (used) continue;
                 if (first_token(env_.full_name(o)) != B.cls) continue;
                 Vec3 q;
-                if (!env_.location(o, q)) continue;
+                if (!env_.location(o, q) || !placed(q)) continue;
                 if ((q.x - B.x) * (q.x - B.x) + (q.y - B.y) * (q.y - B.y) + (q.z - B.z) * (q.z - B.z) > B.r * B.r) continue;
                 double d = (q.x - hp.x) * (q.x - hp.x) + (q.y - hp.y) * (q.y - hp.y) + (q.z - hp.z) * (q.z - hp.z);
                 if (!best || d < bd) { best = o; bd = d; bq = q; }

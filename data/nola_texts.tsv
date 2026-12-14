@@ -82,3 +82,4 @@ rev_down_unlimited	You are down. Waiting for revival. Hold HOME for 5 seconds to
 rev_peer_down	%s is down!	%s caiu!	%s ha caido!
 report_saved	Report saved: %s (NOLA folder, reports). Send us that file.	Relatório salvo: %s (pasta do NOLA, reports). Envie esse arquivo para nós.	Informe guardado: %s (carpeta de NOLA, reports). Envíanos ese archivo.
 report_failed	The report could not be saved.	Não foi possível salvar o relatório.	No se pudo guardar el informe.
+say_quickload_off	Quick load is off for the guest in co-op: your quick saves are not from this co-op session. Load a save from the menu if you want to go back.	O carregamento rapido esta desligado para o convidado no co-op: seus saves rapidos nao sao desta sessao co-op. Carregue um save pelo menu se quiser voltar.	La carga rapida esta desactivada para el invitado en co-op: tus guardados rapidos no son de esta sesion co-op. Carga una partida desde el menu si quieres volver.

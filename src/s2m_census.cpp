@@ -16,6 +16,9 @@
 #include <unordered_map>
 #include <vector>
 
+extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string* out);
+extern "C" bool s2n_join_api_equip(uint64_t pawn, const std::string* sid, int slot, std::string* err);
+
 #include "s2x_fr.h"
 #if defined(S2X_FR)
 #define NOLA_CEN_FR 1
@@ -392,6 +395,24 @@ namespace
         return o;
     }
 
+    // dev only: dress a pawn without the UI, for live tests (equip <pawn hex addr> <item sid> <slot>, worn <pawn hex addr>)
+    std::string cmd_worn(const std::vector<std::string>& a)
+    {
+        if (a.size() < 2) return "worn <pawn hex addr>";
+        std::string w;
+        bool ok = s2n_join_api_worn(std::stoull(a[1], nullptr, 16), &w);
+        return std::string("worn ") + (ok ? "ok " : "FAILED ") + w;
+    }
+
+    std::string cmd_equip(const std::vector<std::string>& a)
+    {
+        if (a.size() < 4) return "equip <pawn hex addr> <item sid> <slot>";
+        std::string e;
+        bool ok = s2n_join_api_equip(std::stoull(a[1], nullptr, 16), &a[2], std::stoi(a[3]), &e);
+        x0::log("NOLA devequip: " + a[2] + " slot " + a[3] + (ok ? " ok" : " FAILED " + e));
+        return std::string("equip ") + (ok ? "ok" : "FAILED " + e);
+    }
+
     std::string cmd_inv(const std::vector<std::string>&)
     {
         St& s = S();
@@ -416,6 +437,8 @@ namespace
         x0::every(x0::Mod::x0, "census", x0::Rate::t1000, [] { tick(); });
         x0::cmd(x0::Mod::x0, "census", cmd_census);
         x0::cmd(x0::Mod::x0, "inv", cmd_inv);
+        x0::cmd(x0::Mod::x0, "worn", cmd_worn);
+        x0::cmd(x0::Mod::x0, "equip", cmd_equip);
         x0::cmd(x0::Mod::x0, "frtrig", cmd_frtrig);
         x0::status(x0::Mod::x0, [] {
             St& s = S();

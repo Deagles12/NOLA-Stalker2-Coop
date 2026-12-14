@@ -776,6 +776,10 @@ namespace s2nmc
 
     inline bool pick_garbage(bool garbage, bool unreachable) { return garbage || unreachable; }
 
+    inline bool dead_local_is_body(bool on, bool hostAlive, bool hidForLive) { return !on || (!hostAlive && !hidForLive); }
+    // a dead local body already hidden for a live host NPC is hidden again whenever it is found visible (the game's death sequence can unhide it after our hide)
+    inline bool dead_live_rehide(bool hidForLive, bool hidden) { return hidForLive && !hidden; }
+
     inline constexpr double kCorpseSettle = 3.0;
 
     struct CorpseRestore

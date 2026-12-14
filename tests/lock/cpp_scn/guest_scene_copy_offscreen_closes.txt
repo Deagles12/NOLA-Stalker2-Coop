@@ -1,0 +1,23 @@
+role client
+flag lead 1
+flag ldhold 10
+flag ldown 1
+pawn 1000 214916 270726 853
+scene on
+view on
+interact none
+dlg E12_MQ01_Dialog_YanovStart_prypat_65211
+dlgnpc 664
+dspeer 0,1700000000,1,664
+run 3000
+state
+scene off
+view off
+dspeer -
+run 2800
+state
+run 600
+state
+run 15000
+state
+leaddlg

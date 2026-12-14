@@ -1,0 +1,38 @@
+nodes 2
+@all flag locks 1
+@all flag contall 1
+@all flag ptake 1
+@all flag loot 1
+@all flag lootshare 1
+@all flag lscont 1
+@all flag taken 1
+@all flag lockfirst 1
+@all flag mcitems 1
+@all flag cbusy 1
+@all flag cbutch 1
+@all flag cloot 1
+@all flag cllog 1
+@all flag ground 0
+@all natstub 1
+@all me 5000 100 0
+@h mutbody 7 5200 300 10 0 77
+@h pawnlist BP_AI_Bloodsucker_C_7
+@h actmh BP_AI_Bloodsucker_C_7 750
+@h actinv BP_AI_Bloodsucker_C_7 BurerLoot 1
+@c1 mutbody 8 5276 300 10 0 88
+@c1 pawnlist BP_AI_Bloodsucker_C_8
+@c1 actmh BP_AI_Bloodsucker_C_8 750
+@c1 actinv BP_AI_Bloodsucker_C_8 BurerLoot 1
+@c1 natbody BP_AI_Bloodsucker_C_7 BP_AI_Bloodsucker_C_8 3
+@c1 ownbody BP_AI_Bloodsucker_C_8 1
+run 6
+mark adopted
+@c1 open BP_AI_Bloodsucker_C_8
+run 0.5
+mark c1-cutting
+@h use BP_AI_Bloodsucker_C_7
+run 0.3
+mark h-blocked
+@c1 open -
+run 4.5
+mark c1-done

@@ -234,6 +234,7 @@ namespace
         g_last = "host world " + g_h.id;
         x0::logf("NOLA lshold: host world of save #%d (kh=%d, campaign %s) %s: %s", g_h.hs, g_h.kh, g_h.cid.c_str(),
                  g_h.fresh ? "loads with the host save's player (the client save is from another campaign)" : "loads with this client's own character", detail.c_str());
+        if (g_h.fresh) s2m_wpkg::write_atomic(br + L"ls_fresh.txt", g_h.id + "\n"); // #96: s2m_save swaps the host save's player gear for the starter loadout
         resume(a, g_h.fresh ? "host world" : "host world + own character");
     }
 

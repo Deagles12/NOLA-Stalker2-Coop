@@ -313,6 +313,8 @@ namespace s2m_lock
         std::map<std::string, double> ds_first;
         std::set<std::string> ds_used;
         std::map<std::string, double> ds_wait;
+        bool sc_copy = false;
+        double sc_off = -1;
 
         explicit Impl(World& w) : W(w) { ds_ep = (long long)(x0::wall_ms() / 1000); }
 
@@ -980,6 +982,61 @@ namespace s2m_lock
             x0::log(msg + (ok ? "true" : "false"));
         }
 
+        void sc_orphan(double now, const Ref& vw)
+        {
+            if (x0::is_host() || fint("qsceneorph", 1) != 1 || fint("qsceneclose", 1) != 1 || fint("qscene", 1) != 1)
+            {
+                sc_copy = false;
+                sc_off = -1;
+                return;
+            }
+            if (W.scene_take())
+            {
+                sc_copy = true;
+                sc_off = -1;
+                return;
+            }
+            if (!sc_copy) return;
+            bool view = has(vw);
+            if (dlg && dlg->ds_ended_at >= 0)
+            {
+                sc_copy = false;
+                sc_off = -1;
+                return;
+            }
+            if (dlg && view && (dlg->mode == "lead" || dlg->mode == "vend"))
+            {
+                sc_copy = false;
+                sc_off = -1;
+                x0::log("NOLA cena: a cena do host acabou com um dialogo deste jogador aberto: nada fechado (qsceneorph)");
+                return;
+            }
+            if (dlg && view && dlg->sc)
+            {
+                sc_off = -1;
+                return;
+            }
+            for (const DsRec& r : ds_peer)
+                if (r.pid == 0 && r.open)
+                {
+                    sc_off = -1;
+                    return;
+                }
+            if (sc_off < 0) sc_off = now;
+            if (now - sc_off < fnum("dsend", 3) - 1e-6) return;
+            sc_copy = false;
+            sc_off = -1;
+            std::string msg = sf("NOLA cena: a cena do host acabou, o host esta sem dialogo ha %.0f s e a copia do dialogo aqui esta %s: fechada pelo fim normal do jogo (XClearDialogQueue, qsceneorph) ok=",
+                                 fnum("dsend", 3), view ? "aberta sem ser deste jogador" : "fora da tela");
+            if (dlg && view)
+            {
+                ds_end(*dlg, now, msg);
+                return;
+            }
+            bool ok = W.dlg_end();
+            x0::log(msg + (ok ? "true" : "false"));
+        }
+
         bool sc_close(Dlg& d, double now)
         {
             if (!d.sc || d.ds_ended_at >= 0 || x0::is_host() || fint("qsceneclose", 1) != 1 || fint("dsync", 1) != 1) return false;
@@ -1015,6 +1072,7 @@ namespace s2m_lock
             ds_open = has(vw) ? 1 : 0;
             ds_npc = has(vw) ? W.dlg_npc(vw) : -1;
             ds_read(now);
+            sc_orphan(now, vw);
             if (!dlg || !has(vw)) return;
             Dlg& d = *dlg;
             if (d.ds_ended_at >= 0 || (d.mode != "held" && d.mode != "copy" && d.mode != "scene")) return;
@@ -1935,7 +1993,30 @@ namespace s2m_lock
             bool dlg_end() override
             {
                 Ref aa = x0::first_of(L"CustomConsoleManagerAA");
-                return aa && x0::call0(aa, L"XClearDialogQueue");
+                bool ok = aa && x0::call0(aa, L"XClearDialogQueue");
+                dlg_loop_stop();
+                return ok;
+            }
+            // A dialog line can play a looping cutscene sequence while it waits for the answer (LoopSequence = true, e.g. the
+            // Scar wake-up C_E10_MQ03_OrbitaScar_WaitForReply_3 -> EN_E10_MQ03_SMScar_WFR01, the player lying on the floor).
+            // XClearDialogQueue ends the dialog but not that sequence, so a closed copy left the joiner lying in MOVE_Flying
+            // for good (#116). Stop every cutscene sequence still looping without end; ambient loops (anomalies) are not
+            // cutscenes and are left alone. dlgloop=0: old behaviour.
+            void dlg_loop_stop()
+            {
+                if (x0::fi("dlgloop", 1) != 1) return;
+                for (const Ref& p : x0::all_of(L"LevelSequencePlayer", 0))
+                {
+                    int loops = 0;
+                    Ref seq;
+                    if (!x0::prop<int>(p, "PlaybackSettings.LoopCount.Value", loops) || loops >= 0) continue;
+                    if (!x0::prop<Ref>(p, "Sequence", seq) || !seq) continue;
+                    std::string sn = x0::full_name(seq);
+                    if (sn.find("/Cutscenes/") == std::string::npos) continue;
+                    if (!x0::call_b(p, L"IsPlaying", false)) continue;
+                    bool st = x0::call0(p, L"Stop");
+                    x0::log(std::string("NOLA cena: sequencia em loop da fala de dialogo ainda tocando depois do fim do dialogo aqui: ") + x0::obj_name(seq) + " parada (dlgloop) ok=" + (st ? "true" : "false"));
+                }
             }
             bool scene_take() override { return s2m_solo_scene_take(); }
             bool scene_recent(double sec) override { return s2m_solo_scene_recent(sec); }

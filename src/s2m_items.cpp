@@ -289,6 +289,8 @@ namespace s2m_items
         {
             double t = 0;
             std::string s;
+            bool cover = false;
+            Counts ledBefore;
         };
         struct It
         {
@@ -377,7 +379,7 @@ namespace s2m_items
         };
         struct SsHold
         {
-            Counts base, took;
+            Counts base, took, put;
         };
         struct Ss
         {
@@ -406,6 +408,7 @@ namespace s2m_items
             std::set<long long> acked;
             bool realBad = false;
             std::optional<SsHold> boxHold;
+            Counts ylRaw;
         };
         struct ApPlace
         {
@@ -594,6 +597,8 @@ namespace s2m_items
             std::vector<McOff> goff;
             std::vector<McOff> koff;
             std::optional<std::string> kclaim;
+            std::string kstick;
+            double kstickAt = -1e9;
             std::map<std::string, int> kcls;
             std::set<std::string> kexp;
             std::string kbRaw;
@@ -1057,10 +1062,14 @@ namespace s2m_items
             z = std::strtoll(zs.c_str(), nullptr, 10);
             return true;
         }
+        // cbutch: a dead body's lock key is its rounded root position, and a settling ragdoll flips it by one unit
+        // (live 2026-12-13: host corpse root z 2285.9, key 229 -> 228 while the host held it). An exact match then
+        // released the host's hold and granted the same corpse to the joiner (#100 double cut), so body keys
+        // (BP_AI_*) get the keyfix neighbour match whenever cbutch is on.
         bool keyClose(const std::string& a, const std::string& b, bool keyfix, long long t)
         {
             if (a == b) return true;
-            if (!keyfix) return false;
+            if (!keyfix && !(startsWith(a, "BP_AI_") && startsWith(b, "BP_AI_") && FON("cbutch"))) return false;
             std::string pa, pb;
             long long ax, ay, az, bx, by, bz;
             if (!keyParts(a, pa, ax, ay, az) || !keyParts(b, pb, bx, by, bz) || pa != pb) return false;
@@ -3783,19 +3792,54 @@ namespace s2m_items
             int k = 0;
             if (!E().comps(a, "/Script/Stalker2.ItemContainerInteractionComponent").empty() || !E().comps(a, "/Script/Stalker2.ItemContainerHoldComponent").empty()) k = 1;
             else if (!E().comps(a, "/Script/Stalker2.DeadBody").empty()) k = 2;
+            if (!(k & 1) && !E().comps(a, "/Script/Stalker2.MutantLootInteractionComponent").empty()) k |= 4;
             if (M.kcls.size() > 512) M.kcls.clear();
             M.kcls[cls] = k;
-            LOG(sf("NOLA cbusy: class %s is %s", cls.c_str(), k == 1 ? "a container" : k == 2 ? "a body" : "not a container"));
+            LOG(sf("NOLA cbusy: class %s is %s", cls.c_str(), k == 1 ? "a container" : (k & 4) ? "a mutant body with the cut-parts action" : k == 2 ? "a body" : "not a container"));
             return k;
+        }
+        bool butchOn() { return FON("cbutch"); }
+        bool busyOffHere(Obj o)
+        {
+            if (!butchOn() || !VAL(o)) return false;
+            for (auto& f : S().mc.koff)
+                if (f.o == o) return true;
+            return false;
+        }
+        // cbutch on a joiner: the dead mutant it can cut is often its cloot copy of the host corpse (clnat: the
+        // natnpc copy becomes the loot body). That copy is a NOLA body (natnpc K.own -> isOwnBody true) and its
+        // actor root drifts from the host corpse root (live 2026-12-13: 76 cm from its own mesh, 155 cm from the
+        // host key), so neither the own-body gate nor the position key let cbusy see it (#100 double cut).
+        // busyCopy: the host corpse id (cloot hid) this actor is the loot copy of; busyKey: the lock key of an
+        // actor, the host corpse key (from the host CL row) for such a copy, so both sides name the same corpse.
+        std::optional<std::string> clCopyHid(Obj o);
+        std::optional<std::string> busyCopy(Obj a, const std::string& cls)
+        {
+            if (!butchOn() || HOST() || !VAL(a)) return std::nullopt;
+            auto h = clCopyHid(a);
+            if (!h || !(busyKind(a, cls) & 4)) return std::nullopt;
+            return h;
+        }
+        std::string busyKey(Obj a, const std::string& cls, const V3& q)
+        {
+            if (auto h = busyCopy(a, cls))
+            {
+                auto R = S().cl->R.find(*h);
+                if (R != S().cl->R.end() && !R->second.gone) return lockId(cls, R->second.x, R->second.y, R->second.z);
+            }
+            return lockId(cls, q.x, q.y, q.z);
         }
         bool busyIs(Obj a, const std::string& cls, const std::string& id)
         {
-            if (!VAL(a) || cls.empty() || !allOf(cls, isW) || has(cls, "PlayerStash") || E().isOwnBody(a)) return false;
+            if (!VAL(a) || cls.empty() || !allOf(cls, isW) || has(cls, "PlayerStash")) return false;
+            if (E().isOwnBody(a) && !busyCopy(a, cls)) return false;
             int k = busyKind(a, cls);
-            if (k == 1) return true;
-            if (k != 2) return false;
+            if (k & 1) return true;
+            bool cut = (k & 4) && butchOn();
+            if (!(k & 2) && !cut) return false;
             bool al = true;
             if (!E().alive(a, al) || al) return false;
+            if (cut) return true;
             return !(F("cloot", 0) == 1 && b164on() && !lsBody(id));
         }
         void busyClaimTick()
@@ -3810,12 +3854,23 @@ namespace s2m_items
                 M.kclaim = S().lock.mine;
                 return;
             }
+            // cbutch: the cut-parts action clears the player's interaction target while it plays (3.25 s live), so
+            // the claim on a mutant corpse stays for cbutchkeep s after the target is lost; without it the hold was
+            // released 0.8 s into the host's cut and the joiner's copy came back on mid-cut (live 2026-12-13, #100).
+            double now = NOW();
+            auto keep = [&] {
+                if (!M.kstick.empty() && butchOn() && now - M.kstickAt < F("cbutchkeep", 4)) M.kclaim = M.kstick;
+                else M.kstick.clear();
+            };
             Obj a = interacted(pw);
             V3 q;
-            if (!a || !E().loc(a, q) || std::fabs(q.x) + std::fabs(q.y) < 1000) return;
+            if (!a || !E().loc(a, q) || std::fabs(q.x) + std::fabs(q.y) < 1000) return keep();
             std::string cls = firstTok(E().full(a));
-            std::string id = lockId(cls, q.x, q.y, q.z);
-            if (busyIs(a, cls, id)) M.kclaim = id;
+            std::string id = busyKey(a, cls, q);
+            if (!busyIs(a, cls, id)) return keep();
+            M.kclaim = id;
+            if (butchOn() && (busyKind(a, cls) & 4)) { M.kstick = id; M.kstickAt = now; }
+            else M.kstick.clear();
         }
         void busyRestore(McOff& f, const char* why)
         {
@@ -3883,7 +3938,7 @@ namespace s2m_items
                     if (!VAL(o)) continue;
                     V3 q;
                     if (!E().loc(o, q)) continue;
-                    std::string id = lockId(cls, q.x, q.y, q.z);
+                    std::string id = busyKey(o, cls, q);
                     if (!keyClose(id, h.key, keyfix, tol) || !busyIs(o, cls, id)) continue;
                     int n = E().setInteraction(o, false);
                     M.koff.push_back(McOff{o, h.key, n, h.pid});
@@ -4330,6 +4385,67 @@ namespace s2m_items
             E().appendText("stash_ledger.txt", sf("%.1f\t%s\n", gt, op.c_str()));
             Sx.yl.reset();
         }
+        std::string ssOpBody(const std::string& s)
+        {
+            size_t c = s.find(',');
+            return stripGuid(c == std::string::npos ? s : s.substr(c + 1));
+        }
+        long long ssCaught(long long op, long long base, long long y)
+        {
+            if (op == 0) return 0;
+            long long need = op > 0 ? op : -op;
+            long long got = op > 0 ? y - base : base - y;
+            if (got < 0) got = 0;
+            return got < need ? got : need;
+        }
+        bool ssOpCovered(const Ss& Sx, const ItOutE& e)
+        {
+            if (!e.cover || !Sx.ylOk) return false;
+            for (auto& it : signItems(ssOpBody(e.s)))
+            {
+                long long op = it.sign == '+' ? it.n : -it.n;
+                long long need = op > 0 ? op : -op;
+                if (ssCaught(op, g0(e.ledBefore, it.sid), g0(Sx.ylRaw, it.sid)) < need) return false;
+            }
+            return true;
+        }
+        void ssFoldCover(Ss& Sx, Counts& led)
+        {
+            for (auto& e : Sx.out)
+            {
+                if (!e.cover) continue;
+                for (auto& it : signItems(ssOpBody(e.s)))
+                {
+                    long long op = it.sign == '+' ? it.n : -it.n;
+                    if (op == 0) continue;
+                    long long caught = ssCaught(op, g0(e.ledBefore, it.sid), g0(led, it.sid));
+                    long long left = op > 0 ? op - caught : op + caught;
+                    long long v = g0(led, it.sid) + left;
+                    if (v > 0) led[it.sid] = v; else led.erase(it.sid);
+                }
+            }
+        }
+        void ssNoteBox(Ss& Sx, const std::string& sid, long long d)
+        {
+            auto bump = [&](Counts& c) {
+                long long v = g0(c, sid) + d;
+                if (v > 0) c[sid] = v; else c.erase(sid);
+            };
+            if (Sx.open && Sx.open->box) bump(*Sx.open->box);
+            if (Sx.boxHold) bump(Sx.boxHold->base);
+        }
+        void ssQueueOp(Ss& Sx, const std::string& op, double now, const std::string& suffix)
+        {
+            ItOutE e;
+            e.t = now;
+            e.cover = !HOST() && FON("ssreal");
+            e.ledBefore = Sx.led;
+            ssOps(Sx.led, op);
+            ssRecord(Sx, op);
+            Sx.seq += 1;
+            e.s = lld(Sx.seq) + "," + op + suffix;
+            Sx.out.push_back(e);
+        }
         void ssQueue(const std::string& prefix, const std::string& sid, long long n)
         {
             for (auto& s : nodeBits(prefix, sid, n)) S().it.run.push_back(s);
@@ -4337,10 +4453,7 @@ namespace s2m_items
         std::string stashNoteI(const std::string& ops)
         {
             Ss& Sx = ssInit();
-            ssOps(Sx.led, ops);
-            ssRecord(Sx, ops);
-            Sx.seq += 1;
-            Sx.out.push_back(ItOutE{NOW(), lld(Sx.seq) + "," + ops});
+            ssQueueOp(Sx, ops, NOW(), "");
             LOG("NOLA stash: anotado a mao: " + ops);
             return ssText(Sx.led);
         }
@@ -4352,7 +4465,14 @@ namespace s2m_items
             std::vector<ItOutE> keep;
             std::vector<std::string> parts;
             bool rel = ssRel();
-            for (auto& e : Sx.out) if (now - e.t < 2 || (rel && !Sx.acked.count(outSeq(e.s)))) { keep.push_back(e); parts.push_back(e.s); }
+            for (auto& e : Sx.out)
+            {
+                bool send = now - e.t < 2 || (rel && !Sx.acked.count(outSeq(e.s)));
+                // a local change stays until the host snapshot shows it, but it is not sent again
+                bool hold = e.cover && E().lookOn() && !ssOpCovered(Sx, e);
+                if (send || hold) keep.push_back(e);
+                if (send) parts.push_back(e.s);
+            }
             Sx.out = keep;
             if (!Sx.acked.empty())
             {
@@ -4393,21 +4513,27 @@ namespace s2m_items
             if (i == 2 || i >= t.size() || t[i] != '~') return t;
             return t.substr(i + 1);
         }
-        void ssThrowApply(Ss& Sx, const Counts& base, const Counts& took, const Counts& live, double now)
+        void ssHoldApply(Ss& Sx, const SsHold& h, const Counts& live, double now)
         {
             std::vector<std::string> hop;
-            for (auto& kv : base)
+            for (auto& kv : h.base)
             {
                 if (qs(kv.first) || !isSid(kv.first)) continue;
-                long long n = kv.second - g0(live, kv.first) - g0(took, kv.first);
+                long long n = kv.second - g0(live, kv.first) - g0(h.took, kv.first);
                 if (n > 0) hop.push_back("-" + kv.first + "x" + lld(n));
+            }
+            std::set<std::string> seen;
+            for (auto& kv : h.base) seen.insert(kv.first);
+            for (auto& kv : live) seen.insert(kv.first);
+            for (auto& sid : seen)
+            {
+                if (!isSid(sid)) continue;
+                long long up = g0(live, sid) - g0(h.base, sid) - g0(h.put, sid);
+                if (up > 0) hop.push_back("+" + sid + "x" + lld(up));
             }
             if (hop.empty()) return;
             std::string op = join(hop, ".");
-            ssOps(Sx.led, op);
-            ssRecord(Sx, op);
-            Sx.seq += 1;
-            Sx.out.push_back(ItOutE{now, lld(Sx.seq) + "," + op});
+            ssQueueOp(Sx, op, now, "");
             LOG("NOLA stash: jogado da caixa: " + op);
         }
         void ssTick()
@@ -4476,7 +4602,7 @@ namespace s2m_items
                     {
                         if (Sx.boxHold)
                         {
-                            ssThrowApply(Sx, Sx.boxHold->base, Sx.boxHold->took, R, now);
+                            ssHoldApply(Sx, *Sx.boxHold, R, now);
                             Sx.boxHold.reset();
                         }
                         Sx.open->box = R;
@@ -4487,17 +4613,18 @@ namespace s2m_items
             {
                 long long m;
                 Counts after = invSnapI(pw, m);
-                Counts toss;
+                Counts toss, nowBox;
+                bool haveBox = false;
                 if (real && !Sx.realBad)
                 {
-                    Counts nowBox;
                     bool got = E().natStash(nowBox);
                     if (got && Sx.boxHold)
                     {
-                        ssThrowApply(Sx, Sx.boxHold->base, Sx.boxHold->took, nowBox, now);
+                        ssHoldApply(Sx, *Sx.boxHold, nowBox, now);
                         Sx.boxHold.reset();
                     }
-                    if (got && Sx.open->box)
+                    haveBox = got && Sx.open->box.has_value();
+                    if (haveBox)
                     {
                         for (auto& kv : *Sx.open->box)
                         {
@@ -4515,6 +4642,11 @@ namespace s2m_items
                         {
                             long long g = kv.second - g0(Sx.open->snap, kv.first);
                             if (g > 0 && isSid(kv.first) && !qs(kv.first)) h.took[kv.first] = g;
+                        }
+                        for (auto& sid : sids())
+                        {
+                            long long d = g0(after, sid) - g0(Sx.open->snap, sid);
+                            if (d < 0) h.put[sid] = -d;
                         }
                         Sx.boxHold = h;
                     }
@@ -4539,7 +4671,13 @@ namespace s2m_items
                             }
                             if (d > 0) ops.push_back("-" + sid + "x" + lld(d));
                         }
-                        else if (d < 0) ops.push_back("+" + sid + "x" + lld(-d));
+                        else if (!haveBox && d < 0) ops.push_back("+" + sid + "x" + lld(-d));
+                        // a read box records its own rise, so a deposit the pawn count missed is still published once
+                        if (haveBox)
+                        {
+                            long long up = g0(nowBox, sid) - g0(*Sx.open->box, sid);
+                            if (up > 0) ops.push_back("+" + sid + "x" + lld(up));
+                        }
                         continue;
                     }
                     if (d != 0 && FON("ssbox")) boxAdd(sid, -d);
@@ -4561,10 +4699,7 @@ namespace s2m_items
                 if (!ops.empty())
                 {
                     std::string op = join(ops, ".");
-                    ssOps(Sx.led, op);
-                    ssRecord(Sx, op);
-                    Sx.seq += 1;
-                    Sx.out.push_back(ItOutE{now, lld(Sx.seq) + "," + op + (opened.guid ? (".@" + *opened.guid) : std::string())});
+                    ssQueueOp(Sx, op, now, opened.guid ? (".@" + *opened.guid) : std::string());
                 }
                 LOG(sf("NOLA stash: caixa fechada: %s%s", ops.empty() ? "nada mudou" : join(ops, " ").c_str(), ghost > 0 ? (" | " + lld(ghost) + " itens fantasma tirados de mim").c_str() : ""));
                 if (!extra.empty()) LOG("NOLA stash: tirados da caixa e fora do livro, ficam com o jogador: " + join(extra, " "));
@@ -4680,6 +4815,7 @@ namespace s2m_items
                     if (it.sign == '+')
                     {
                         ssQueue("S2U_SA_", it.sid, it.n);
+                        if (real) ssNoteBox(Sx, it.sid, it.n);
                         if (!real && FON("ssbox")) boxAdd(it.sid, it.n);
                     }
                     else if (real)
@@ -4687,7 +4823,7 @@ namespace s2m_items
                         if (!rdTried) { rdTried = true; rd = !Sx.realBad && E().natStash(R); }
                         long long phys = rd ? std::min<long long>(it.n, g0(R, it.sid)) : it.n;
                         long long done = 0;
-                        if (rd && phys > 0 && E().natStashRm(it.sid, phys, done)) { R[it.sid] = g0(R, it.sid) - done; rmN += done; }
+                        if (rd && phys > 0 && E().natStashRm(it.sid, phys, done)) { R[it.sid] = g0(R, it.sid) - done; rmN += done; ssNoteBox(Sx, it.sid, -done); }
                         if (phys > done) { debtAdd(Sx, it.sid, phys - done); owe += phys - done; }
                     }
                     else if (FON("ssremove") && g)
@@ -4725,6 +4861,9 @@ namespace s2m_items
                             std::stable_sort(parts.begin(), parts.end(), [](const std::string& a, const std::string& b) { return ylIndex(a) < ylIndex(b); });
                             Counts led;
                             for (auto& t : parts) for (auto& it : xItems(ylBody(t))) led[it.sid] = it.n;
+                            Sx.ylRaw = led;
+                            // the host snapshot is absolute; put back the part of our change it does not show yet
+                            ssFoldCover(Sx, led);
                             Sx.led = led;
                             Sx.ylSeen = sg;
                             Sx.ylOk = true;
@@ -4767,7 +4906,7 @@ namespace s2m_items
             if (Sx.realBad || !E().natStash(R)) return;
             if (Sx.boxHold)
             {
-                ssThrowApply(Sx, Sx.boxHold->base, Sx.boxHold->took, R, now);
+                ssHoldApply(Sx, *Sx.boxHold, R, now);
                 Sx.boxHold.reset();
             }
             bool trim = !HOST() && Sx.peerBased && FON("csave");
@@ -5195,6 +5334,16 @@ namespace s2m_items
             if (!VAL(o)) return false;
             auto f = st.cl->own.find(E().addr(o));
             return f != st.cl->own.end() && f->second == E().name(o);
+        }
+        std::optional<std::string> clCopyHid(Obj o)
+        {
+            State& st = S();
+            if (F("cloot", 0) != 1 || !st.cl || !VAL(o)) return std::nullopt;
+            uint64_t ad = E().addr(o);
+            std::string nm = E().name(o);
+            for (auto& kv : st.cl->B)
+                if (kv.second.ad == ad && kv.second.nm == nm) return kv.first;
+            return std::nullopt;
         }
         bool clIs(Obj pw)
         {
@@ -6223,7 +6372,7 @@ namespace s2m_items
                 }
                 else if (E_.off)
                 {
-                    E().setInteraction(o, true);
+                    if (!busyOffHere(o)) E().setInteraction(o, true);
                     E_.off = false;
                 }
             }
@@ -6356,7 +6505,7 @@ namespace s2m_items
                         C.B.erase(hid);
                     else
                     {
-                        bool on = W && !W->block && W->str != "-" && (W->str == B.wstr || W->str == B.hstr);
+                        bool on = W && !W->block && W->str != "-" && (W->str == B.wstr || W->str == B.hstr) && !busyOffHere(o);
                         E().setInteraction(o, on);
                         if (!B.nat)
                         {
@@ -6656,7 +6805,7 @@ namespace s2m_items
                 if (kv.second.off)
                 {
                     Obj o = clGet(C, now, kv.second.ad, kv.first);
-                    if (o) E().setInteraction(o, true);
+                    if (o && !busyOffHere(o)) E().setInteraction(o, true);
                 }
             if (!C.gcLast.empty() && C.gcLast != "0") E().gcFeed(0, {});
             C.map.clear();

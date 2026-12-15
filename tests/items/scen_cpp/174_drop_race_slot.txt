@@ -1,0 +1,24 @@
+# Two guests equip the same dropped suit. The first claim keeps it. The loser keeps the suit they already wore and the one in the bag; the new slot is taken off and removed.
+nodes 4
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@c1 slots 1=HeavyAnomaly_Spark_Armor
+@c1 vis 1
+@c3 slots 1=HeavyAnomaly_Spark_Armor
+@c3 myinv HeavyAnomaly_Spark_Armor 1
+run 1
+@c1 dropslot drop1 1 5100 100 0
+run 3.5
+mark dropped
+@c3 hold
+@c2 pickupslot BP_StaticItemContainer_C_s1 1 HeavyAnomaly_Spark_Armor
+@c3 pickupslot BP_StaticItemContainer_C_s1 2 HeavyAnomaly_Spark_Armor
+run 4
+mark race
+@c2 hold
+@c3 hold

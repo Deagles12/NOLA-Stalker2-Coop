@@ -24,7 +24,7 @@ namespace
     const uint32_t kMarkDel = 0xd01d10;
     const uint32_t kMarkBucket = 0x9b51cc;
     const uint32_t kMarkMove = 0xd2296;
-    const uint32_t kMapMgr = 0xa2c8650;
+    const uint32_t kMapMgr = 0xa2cf6c0;
 
     using AddFn = void* (*)(uint64_t, int32_t, uint32_t, uint32_t*);
     using DelFn = void (*)(uint64_t, uint32_t);

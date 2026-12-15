@@ -164,6 +164,7 @@ namespace s2m_save
         virtual bool itemCount(Id pawn, const std::string& sid, int& out) = 0;
         virtual bool ammoLoaded(Id, const std::string&, int&) { return false; }
         virtual bool createItem(const std::string& sid, int n, std::string& err) = 0;
+        virtual bool setGlobalBool(const std::string& sid, bool v) { (void)sid; (void)v; return false; }
         virtual bool forcedAutoSave(std::string& err) = 0;
         virtual bool joinAutoSave(std::string& err) = 0;
         virtual bool loadLastSave(std::string& err) = 0;
@@ -221,6 +222,8 @@ namespace s2m_save
 
     void joinTick();
     void kitTick();
+    void boltTick();
+    std::string boltOut();
     void questIn();
     void csTick();
     void n7Tick();

@@ -1,0 +1,44 @@
+role host
+flag downsecs 30
+views 2 3 1 0
+flag shotclaim 1
+flag shotlag 300
+flag natzfinal 1
+me 100 1 0 0 0
+set me uid 1001
+vpeer 0 up - c1 1
+vpeer 1 up - c2 1
+vremote 0 0 0 0 0 1
+vremote 1 0 0 0 0 2
+npc z Human 2000 -900 0 0 0
+npc d Human 2500 -900 0 0 0
+npc h Human 3000 -900 0 100 1
+npc zr Human 1500 0 0 0 0
+set z uid 4001
+set d uid 4002
+set h uid 4003
+set zr uid 4004
+set z zombie 1
+set zr zombie 1
+t 0
+do shotClaim
+vshot 0 1;0;0;0;1;0;0;25.00;0.50;2000;3000;0.400;1.00
+vshot 0 2;0;0;0;-1;0;0;25.00;0.50;2000;3000;0.400;1.00
+vshot 0 3;0;0;0;-1;0;0;25.00;0.50;2000;3000;0.400;1.00
+vshot 0 4;0;0;0;-1;0;0;25.00;0.50;2000;3000;0.400;1.00
+vx1 0 SC 1,4001,jnt_neck;2,4002,jnt_head;3,4003,jnt_neck
+do shotClaim
+hp zr
+hp z
+hp d
+hp h
+t 2
+flag natzfinal 0
+vshot 0 5;0;0;0;1;0;0;25.00;0.50;2000;3000;0.400;1.00
+vshot 0 6;0;0;0;-1;0;0;25.00;0.50;2000;3000;0.400;1.00
+vx1 0 SC 4,4001,jnt_head;5,4003,jnt_neck
+do shotClaim
+hp zr
+hp z
+hp h
+t 12

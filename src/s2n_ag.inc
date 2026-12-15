@@ -23,7 +23,7 @@
     }
     inline auto ag_emit(uint8_t* st, uint8_t* base, AgData* d) -> AgStubs
     {
-        uint8_t* Pid = base + 0x9eda140;
+        uint8_t* Pid = base + 0x9ee1140;
         uint8_t* on = reinterpret_cast<uint8_t*>(const_cast<uint8_t*>(&d->on));
         uint8_t* hits = reinterpret_cast<uint8_t*>(const_cast<LONG*>(&d->hits));
         AgEmit e{st};

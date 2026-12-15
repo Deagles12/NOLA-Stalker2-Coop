@@ -1,0 +1,33 @@
+# Moving a slot into the bag is not a drop. The later bag drop is one event, and putting it back on the slot is one claim.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@c1 slots 1=HeavyAnomaly_Spark_Armor
+@c1 vis 1
+run 1
+@c1 unslot 1
+run 3
+mark unslot
+@c1 hold
+@h dstat
+@c1 dstat
+@c1 dropitem drop1 HeavyAnomaly_Spark_Armor 1 5100 100 0
+run 3
+mark bag-drop
+@h dstat
+@c1 pickupslot drop1 1 HeavyAnomaly_Spark_Armor
+run 3
+mark back-on-slot
+@h hidden BP_StaticItemContainer_C_s1
+@c1 hold
+@h dstat
+@c1 dstat
+run 4
+mark still-one
+@h dstat
+@c1 dstat

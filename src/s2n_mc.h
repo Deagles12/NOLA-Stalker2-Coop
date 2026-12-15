@@ -554,11 +554,137 @@ namespace s2nmc
     // the host row's NPC SID it is a full trader. Two tries, then the old copy, so a SID that never spawns does not leave no copy.
     constexpr int kVendNpcTries = 2;
     inline bool vend_spawn_npc(bool on, bool vendRow, bool haveNsid, int tries) { return on && vendRow && haveNsid && tries < kVendNpcTries; }
+    // natzfinal: a copy of a host zombie spawned as Nola_NpcCopy (or its NPC SID) is no game zombie (IsZombie false): a body
+    // shot kills it for good and it never gets up with the host one (live 2026-12-14, "zumbi=0"). The zombie spawn SIDs are
+    // GeneralZombie_<faction>_Stormtrooper; spawned from that the copy is a real zombie (IsZombie/IsSpawnedAsZombie true).
+    constexpr int kZombSpawnTries = 2;
+    inline std::string zomb_spawn_sid(bool on, const std::string& nsid, int tries)
+    {
+        static const std::string pre = "GeneralZombie_", suf = "_Stormtrooper";
+        if (!on || tries >= kZombSpawnTries || nsid.size() <= pre.size() || nsid.compare(0, pre.size(), pre) != 0) return {};
+        if (nsid.size() > suf.size() && nsid.compare(nsid.size() - suf.size(), suf.size(), suf) == 0) return nsid;
+        return nsid + suf;
+    }
     inline int vend_hand_db(bool follow, bool talking, bool held, double lostFor)
     {
         if (held && follow && !talking && lostFor < kVendGrace) return 0;
         return vend_hand(follow, talking, held);
     }
+    // #62 natvendanc: during an emission the guest's own AI ran Khors (Wild Island technician) off his spot while the host's Khors
+    // stood still: a soft vendor (pair not confirmed) or a following vendor let go for a dialog is the local game's body, the local
+    // emission reaction walked it away (the upgrade window closed on distance), the natsnap teleport put it back and the AI walked
+    // it away again. A vendor body the local game owns is anchored once it is kVendAncCm from the spot of a host vendor that stands
+    // still: back to the host spot and held without movement until the host's vendor moves or the body is the copy's again.
+    // localAi = soft vendor, or a following vendor let go for a dialog. +1 = anchor now, +2 = held but walked off again (snap back),
+    // -1 = release, 0 = no change.
+    constexpr double kVendAncCm = 300.0;
+    inline int vend_anchor(bool on, bool vendRow, bool localAi, bool hostMoving, double driftCm, bool held)
+    {
+        if (!on || !vendRow || !localAi) return held ? -1 : 0;
+        if (held) return hostMoving ? -1 : (driftCm > kVendAncCm ? 2 : 0);
+        return !hostMoving && driftCm > kVendAncCm ? 1 : 0;
+    }
+
+    // #74 natfoe: on the guest every copy is neutral to the local player (rel_zero) and natcopy copies have no vision and a
+    // zero-stimulus threat, so no copy ever enters the local player's observer list (ECS slot +0x6c0, TArray of 0x24-byte
+    // entries at +0x18). The threat indicator (white "noticed" semicircle, ThreatIndicator tick exe+0x692d3a) and the red compass
+    // markers both read that list, so neither showed for the joiner. The host marks a row kFoe when its NPC is alive, in threat
+    // and focused on a player (its own player, a puppet or a remote target); the guest then registers the copy in its player's
+    // observer list (the game's own add exe+0x7ef222 and notice exe+0xa4df78) and gives the pair an enemy relation while the
+    // bit holds.
+    constexpr uint32_t kFoe = 1u << 30;  // bit 29 is kZKd (zombie knockdown)
+    inline bool foe_host(bool alive, bool inThreat, bool focusPlayer) { return alive && inThreat && focusPlayer; }
+    // The relation the guest writes between a copy and the local player: kFoeRel while the host row is kFoe (bit 2 of natfoe),
+    // else 0 (the old neutral rel_zero).
+    constexpr int kFoeRel = -1000;
+    inline int foe_rel(int natfoe, bool foe) { return (natfoe & 2) && foe ? kFoeRel : 0; }
+    // The local player is uid 0 on host and joiner (DAT_149eda140); only 0xFFFFFFFF means "no player id". The relation write must
+    // accept uid 0 (the old XSetRelation wrapper refused it, so bit 2 never wrote anything). While kFoe holds the pair gets kFoeRel;
+    // when it ends the pair gets back the value read before the first write (not a forced 0).
+    constexpr uint32_t kNoPid = 0xFFFFFFFFu;
+    inline bool foe_pid_ok(uint32_t pid) { return pid != kNoPid; }
+    inline int foe_rel_value(int want, int before) { return want ? want : before; }
+    // natfoe bit 4: one diagnostic line per listed copy (the game's own hostility check + the gates it reads), on the first refresh.
+    inline bool foe_probe_now(int natfoe, bool first, bool probed) { return (natfoe & 4) && !first && !probed; }
+    // natfoe bit 8: the HUD hostility detour turns the game's "no" into "yes" only for the collector's call site, with the local player
+    // as target and a copy natfoe listed as observer; every other call keeps the game's answer.
+    inline bool foe_hud_force(int natfoe, bool orig, bool fromCollector, bool targetIsPlayer, bool listedCopy)
+    {
+        return (natfoe & 8) && !orig && fromCollector && targetIsPlayer && listedCopy;
+    }
+    // Observer refresh: +1 = add / refresh the copy in the local player's list now, -1 = take it out (the host row lost kFoe for
+    // kFoeOff s, or bit 1 is off), 0 = nothing. kFoeEvery = refresh period while the bit holds.
+    constexpr double kFoeEvery = 0.5, kFoeOff = 3.0;
+    // HUD freshness (bit 16): the collector FUN_140693e2e drops an entry 40 s (DAT_149ede60c) after its first seen (+0x20), the compass
+    // band 15 s (DAT_149ede6e0) after its last seen (+0x18); every refresh rewrites both, so a listed copy stays while kFoe holds.
+    constexpr double kObsFirstWin = 40.0, kObsLastWin = 15.0;
+    inline int foe_obs(int natfoe, bool foe, bool listed, double sinceRefresh, double sinceFoe)
+    {
+        if (!(natfoe & 1)) return listed ? -1 : 0;
+        if (foe) return !listed || sinceRefresh >= kFoeEvery ? 1 : 0;
+        return listed && sinceFoe >= kFoeOff ? -1 : 0;
+    }
+
+    // #129 natshield: the host's Burer (any mutant) raises a TelekineticShield actor whose GetOwnerActor is the NPC; the guest's
+    // copy never raised one. The host marks the row kShield while that shield actor lives; the guest spawns the shield's class on
+    // the copy on the rising edge and destroys it on the falling edge (kShieldOff s without the bit, so a dropped row does not
+    // flicker it).
+    constexpr uint32_t kShield = 1u << 31;  // last free row bit (the row prints fl with %u)
+    constexpr double kShieldOff = 1.0;
+    inline int shield_edge(bool on, bool hostBit, bool have, double sinceBit)
+    {
+        if (!on) return have ? -1 : 0;
+        if (hostBit) return have ? 0 : 1;
+        return have && sinceBit >= kShieldOff ? -1 : 0;
+    }
+    // natfoe crash guard (#74). The HUD collector FUN_140693e2e reads, for every entry of the local player's observer list, the
+    // observer's slot +0x670 -> +0x38 -> +0x50 with no null check. A copy is added only while that chain answers (obs op 0 == 0), a
+    // listed copy is kept only while it is LIVE with a body and the chain still answers (checked every client tick), and every path
+    // that lets a copy go (release, park, dead hide, hot reload, entry erase) runs the steps of kTearOrder in order: the list entry
+    // (and the enemy relation) leaves first, then the shield, and only then is the body freed, all in the same call.
+    enum class Tear : int { ListOut = 0, ShieldOff = 1, BodyFree = 2 };
+    constexpr Tear kTearOrder[3] = {Tear::ListOut, Tear::ShieldOff, Tear::BodyFree};
+    inline int tear_pos(Tear t)
+    {
+        for (int i = 0; i < 3; ++i) if (kTearOrder[i] == t) return i;
+        return -1;
+    }
+    inline bool foe_add_ok(int aiChk) { return aiChk == 0; }
+    inline bool foe_keep(bool live, bool body, int aiChk) { return live && body && aiChk == 0; }
+    // natbrfx (#129): Burer telekinesis on a joiner. The game applies the Burer's attacks to its target through the effect-type
+    // dispatcher FUN_1425b7a3e (ObjEffects vtable +0x30): EEffectType DragWeapon (0x36) = disarm, KnockDown (0x33) / KnockDownPlayer
+    // (0x34) / KnockDownAI (0x35) = push; the thrown object's damage goes through the damage core FUN_140c4c814 (natdmg). On the host
+    // the joiner's target / puppet is not the local player, so DragWeapon only plays Obj::OnDragWeapon on the puppet and
+    // KnockDownPlayer does nothing. The host relays the kind to that joiner (#NB:), the joiner replays it on its own player the way
+    // the game does for the local player: FUN_1467cfdb0 (drag-weapon hands state, the weapon leaves the hands) and Obj.OnKnockDown.
+    // Flag bits: 1 = disarm, 2 = knockdown, 4 = a Burer's hit on the puppet (thrown object) is forwarded like a hit on the target.
+    constexpr int kBxDisarm = 1, kBxKnock = 2;
+    inline int bx_kind(int effType)
+    {
+        if (effType == 0x36) return kBxDisarm;
+        if (effType >= 0x33 && effType <= 0x35) return kBxKnock;
+        return 0;
+    }
+    constexpr double kBxGap = 0.5;     // one event per view and kind per 0.5 s (a knockdown applies several effects at once)
+    constexpr int64_t kBxKeepMs = 1500; // the host repeats an event in every snapshot this long; the joiner applies a seq once
+    // Host: relay an effect that landed on a joiner's target / puppet? src = the effect's source entity (the attacker).
+    inline bool bx_send(int natbrfx, int kind, uint32_t src, uint32_t hostPl, double sinceSame)
+    {
+        if (!kind || !(natbrfx & kind)) return false;
+        if (src >= 0x8000000u || src == hostPl) return false;
+        return sinceSame >= kBxGap;
+    }
+    // Joiner: 0 = skip, kBxDisarm / kBxKnock = apply. Never on a dead player, in the spawn protection, or with natdmg's apply gate
+    // closed (cutscene, downed); disarm only with a weapon in the hands (the game's own case 0x36 checks the same).
+    inline int bx_apply(int natbrfx, int kind, bool alive, bool gateOk, bool prot, bool weapon)
+    {
+        if (!kind || !(natbrfx & kind) || !alive || !gateOk || prot) return 0;
+        if (kind == kBxDisarm && !weapon) return 0;
+        return kind;
+    }
+    // natbrfx 4: a hit on a joiner's puppet is forwarded only when its attacker is a Burer the host lists (the thrown object hits the
+    // visible puppet, not the target); other hits on the puppet keep their old handling.
+    inline bool bx_pup_fwd(int natbrfx, bool onPuppet, bool atkBurer) { return (natbrfx & 4) && onPuppet && atkBurer; }
     // natvendsync 4: the seat hold only replaces walking (1) and nav walking (2, the guest's Sidorovich copy live 2026-12-09); none,
     // falling, swimming, flying and the game's custom modes (cover, scripted scenes) are left alone.
     inline bool seat_hold_from(int mode) { return mode == 1 || mode == 2; }
@@ -779,6 +905,39 @@ namespace s2nmc
     inline bool dead_local_is_body(bool on, bool hostAlive, bool hidForLive) { return !on || (!hostAlive && !hidForLive); }
     // a dead local body already hidden for a live host NPC is hidden again whenever it is found visible (the game's death sequence can unhide it after our hide)
     inline bool dead_live_rehide(bool hidForLive, bool hidden) { return hidForLive && !hidden; }
+
+    // natzfinal (#68 #103 #104): vanilla zombie rules on both PCs. The game only knocks a zombie down (fake death: IsAlive false,
+    // IsZombie still set) unless the kill reason is final (head shot); it gets up after ZombieLayingIdleTime (6 s). The host
+    // keeps a knocked-down zombie as a live row with the kZKd bit (not a death); only a final death (zombie flag cleared) latches
+    // the row dead. The client knocks its copy down the same way and lets it get up when the row stands again.
+    inline constexpr uint32_t kZKd = 1u << 29;
+    inline bool zkd_host(bool on, bool alive, bool zombie) { return on && !alive && zombie; }
+    inline bool host_live(bool on, bool alive, bool zombie) { return alive || zkd_host(on, alive, zombie); }
+    // client copy of a host zombie: what to do this tick
+    enum ZkAct { ZK_NONE = 0, ZK_DOWN, ZK_HOLD, ZK_UP, ZK_WAIT, ZK_RESYNC };
+    inline constexpr double kZkUpWait = 7.0;  // a knocked copy gets this long to get up by itself after the host zombie stood up
+    // copyZomb: the copy is a game zombie (IsZombie) and so gets up by itself; a copy that is not (live 2026-12-14: a natcopy
+    // of GeneralZombie_Military, "zumbi=0") stays down forever, so it is remade as soon as the host zombie stands, not 7 s later
+    inline ZkAct zkd_client(bool on, bool rowKd, bool copyKd, bool copyAlive, double sinceRowUp, bool copyZomb = true)
+    {
+        if (!on) return ZK_NONE;
+        if (rowKd) return copyKd ? ZK_HOLD : ZK_DOWN;
+        if (!copyKd) return ZK_NONE;
+        if (copyAlive) return ZK_UP;
+        return (!copyZomb || sinceRowUp >= kZkUpWait) ? ZK_RESYNC : ZK_WAIT;
+    }
+    // the copy got up on its own (its local 6 s ran out first) while the host zombie still lies: knock it down again, at most
+    // kZkTries times per knockdown
+    inline constexpr double kZkReknock = 1.0;
+    inline constexpr int kZkTries = 3;
+    inline bool zk_reknock(bool copyAlive, double sinceDown, int tries) { return copyAlive && sinceDown >= kZkReknock && tries < kZkTries; }
+    // the host logs a dead row whose NPC is alive again (Controller raise, a missed knockdown): checked every kZfGap s for kZfWatch s
+    inline constexpr double kZfGap = 0.5, kZfWatch = 120.0;
+    inline bool zf_check(bool on, bool mut, double sinceDead, double sinceCheck) { return on && !mut && sinceCheck >= kZfGap && sinceDead <= kZfWatch; }
+    // a dead or knocked-down host row carries no new shots (#68: the corpse copy fired the host zombie's shots); on the client
+    // a shot stamped after the copy's death or knockdown is dropped
+    inline bool dead_row_shot(bool on, bool rowDown) { return !(on && rowDown); }
+    inline bool dead_copy_shot(bool on, bool copyDown, double shotT, double downAt) { return !(on && copyDown && shotT > downAt); }
 
     inline constexpr double kCorpseSettle = 3.0;
 

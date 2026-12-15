@@ -605,6 +605,16 @@ namespace x0
         return true;
     }
 
+    bool text_str(const Ref& tb, std::string& out)
+    {
+        out.clear();
+        TextKeep k;
+        if (!text_keep(tb, k)) return false;
+        try { out = in::w2u(reinterpret_cast<const FText*>(k.b)->ToString()); }
+        catch (...) { return false; }
+        return true;
+    }
+
     bool text_put(const Ref& tb, const TextKeep& k)
     {
         if (!tb || k.n <= 0 || k.n != FText::StaticSize()) return false;

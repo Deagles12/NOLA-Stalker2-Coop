@@ -1,0 +1,25 @@
+# One worn copy and one bag copy of the same suit. Each drop is x1. The bag copy is not sent with the slot drop.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@c1 myinv HeavyAnomaly_Spark_Armor 1
+@c1 slots 1=HeavyAnomaly_Spark_Armor
+@c1 vis 1
+run 1
+@c1 dropslot drop1 1 5100 100 0
+run 3
+mark slot-drop
+@c1 hold
+@h dstat
+@c1 dstat
+@c1 dropitem drop2 HeavyAnomaly_Spark_Armor 1 5200 100 0
+run 3
+mark bag-drop
+@c1 hold
+@h dstat
+@c1 dstat

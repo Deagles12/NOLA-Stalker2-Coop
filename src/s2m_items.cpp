@@ -1,4 +1,5 @@
 #include "s2m_items.h"
+#include "s2m_worn.h"
 #include "s2m_quest_pickup.h"
 #include "s2n_nat_api.h"
 #if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
@@ -409,6 +410,11 @@ namespace s2m_items
             bool realBad = false;
             std::optional<SsHold> boxHold;
             Counts ylRaw;
+            // ssrace (#80): items the other player's take found already gone from my open box because I took them too;
+            // given back when the box closes so only the first published take keeps the item
+            Counts raced;
+            // ssrace (#80): what my last box close took out, by sid, and when (host only: it yields a take race found after both closed)
+            std::map<std::string, std::pair<long long, double>> took;
         };
         struct ApPlace
         {
@@ -658,6 +664,8 @@ namespace s2m_items
             long long cb = 0;
             bool hasCb = false, hasCbi = false;
             std::set<uint32_t> cbi;
+            // gear slots of this sid while the drop was still on the ground; a slot filled after that is the pickup
+            std::set<int> slots;
         };
         struct DClaim
         {
@@ -668,6 +676,7 @@ namespace s2m_items
             bool done = false;
             std::set<uint32_t> before;
             bool hasBefore = false;
+            std::set<int> slots;
         };
         struct Drop
         {
@@ -4536,6 +4545,32 @@ namespace s2m_items
             ssQueueOp(Sx, op, now, "");
             LOG("NOLA stash: jogado da caixa: " + op);
         }
+        // #80: the other player took `miss` of sid that my box no longer has. If I took the same items (box still open,
+        // or, on the host, a close just before), both of us hold them: the first published take wins, mine goes back.
+        void ssRace(Ss& Sx, Obj pw, const std::string& sid, long long miss, double now)
+        {
+            long long m;
+            Counts inv = invSnapI(pw, m);
+            if (Sx.open)
+            {
+                long long gain = g0(inv, sid) - g0(Sx.open->snap, sid) - g0(Sx.raced, sid);
+                long long k = std::min<long long>(miss, gain);
+                if (k <= 0) return;
+                Sx.raced[sid] += k;
+                LOG(sf("NOLA stash: corrida: o outro jogador tirou %sx%lld que eu tambem tirei com a caixa aberta; volta a ele quando eu fechar", sid.c_str(), k));
+                return;
+            }
+            if (!HOST()) return;
+            auto f = Sx.took.find(sid);
+            if (f == Sx.took.end() || now - f->second.second > F("ssracewin", 10)) return;
+            long long k = std::min<long long>(std::min<long long>(miss, f->second.first), g0(inv, sid));
+            if (k <= 0) return;
+            double ago = now - f->second.second;
+            rmP(sid, k);
+            f->second.first -= k;
+            if (f->second.first <= 0) Sx.took.erase(f);
+            LOG(sf("NOLA stash: corrida: o outro jogador tirou %sx%lld que eu tirei ao mesmo tempo (%.1f s antes); o meu volta a ele (tirados de mim)", sid.c_str(), k, ago));
+        }
         void ssTick()
         {
             if (!FON("sstash")) return;
@@ -4545,7 +4580,7 @@ namespace s2m_items
             Obj pw = E().pawn();
             if (!VAL(pw)) return;
             uint64_t addr = E().addr(pw);
-            if (!Sx.addr || *Sx.addr != addr) { Sx.addr = addr; Sx.addrAt = now; Sx.addrN += 1; Sx.open.reset(); Sx.boxHold.reset(); Sx.based = false; Sx.recSig.clear(); Sx.recDone.clear(); }
+            if (!Sx.addr || *Sx.addr != addr) { Sx.addr = addr; Sx.addrAt = now; Sx.addrN += 1; Sx.open.reset(); Sx.boxHold.reset(); Sx.based = false; Sx.recSig.clear(); Sx.recDone.clear(); Sx.raced.clear(); Sx.took.clear(); }
             bool real = FON("ssreal");
             if (HOST() && !Sx.hist.empty() && now >= Sx.rbAt)
             {
@@ -4581,6 +4616,7 @@ namespace s2m_items
                 std::string g;
                 if (ia && E().guidHex(ia, g)) o.guid = g;
                 Sx.open = o;
+                Sx.raced.clear();
                 LOG("NOLA stash: caixa aberta; inventario anotado");
                 if (real)
                 {
@@ -4652,7 +4688,7 @@ namespace s2m_items
                     }
                 }
                 std::vector<std::string> ops;
-                long long ghost = 0;
+                long long ghost = 0, lost = 0;
                 std::vector<std::string> extra;
                 for (auto& sid : sids())
                 {
@@ -4666,6 +4702,9 @@ namespace s2m_items
                             {
                                 long long s = std::min<long long>(d - have, g0(Sx.debt, sid));
                                 if (s > 0) { rmP(sid, s); ghost += s; debtAdd(Sx, sid, -s); }
+                                // #80: the other player's take of these was published first: mine goes back
+                                long long r = std::min<long long>(d - have - s, g0(Sx.raced, sid));
+                                if (r > 0) { rmP(sid, r); lost += r; s += r; }
                                 if (d - have > s) extra.push_back(sid + "x" + lld(d - have - s));
                                 d = have;
                             }
@@ -4696,12 +4735,17 @@ namespace s2m_items
                 for (auto& kv : toss) ops.push_back("-" + kv.first + "x" + lld(kv.second));
                 SsOpen opened = *Sx.open;
                 Sx.open.reset();
+                Sx.raced.clear();
+                if (real && FON("ssrace") && HOST())
+                    for (auto& it : signItems(join(ops, ".")))
+                        if (it.sign == '-') Sx.took[it.sid] = {it.n, now};
                 if (!ops.empty())
                 {
                     std::string op = join(ops, ".");
                     ssQueueOp(Sx, op, now, opened.guid ? (".@" + *opened.guid) : std::string());
                 }
                 LOG(sf("NOLA stash: caixa fechada: %s%s", ops.empty() ? "nada mudou" : join(ops, " ").c_str(), ghost > 0 ? (" | " + lld(ghost) + " itens fantasma tirados de mim").c_str() : ""));
+                if (lost > 0) LOG(sf("NOLA stash: corrida: %lld itens que o outro jogador tirou primeiro voltam a ele (tirados de mim)", lost));
                 if (!extra.empty()) LOG("NOLA stash: tirados da caixa e fora do livro, ficam com o jogador: " + join(extra, " "));
             }
             if (now - Sx.pruneAt.value_or(-10) >= 1)
@@ -4825,6 +4869,7 @@ namespace s2m_items
                         long long done = 0;
                         if (rd && phys > 0 && E().natStashRm(it.sid, phys, done)) { R[it.sid] = g0(R, it.sid) - done; rmN += done; ssNoteBox(Sx, it.sid, -done); }
                         if (phys > done) { debtAdd(Sx, it.sid, phys - done); owe += phys - done; }
+                        if (rd && it.n > phys && FON("ssrace")) ssRace(Sx, pw, it.sid, it.n - phys, now);
                     }
                     else if (FON("ssremove") && g)
                     {
@@ -5308,6 +5353,13 @@ namespace s2m_items
         bool clXOn() { return F("clmark", 1) == 1; }
         void clXEval(const std::string& hid, Obj o)
         {
+            // #76: the other player looted this corpse: a collar mutant only clears its marker and beep on a local loot end
+            if (o && FON("clcollar") && E().lootDone(o) && FON("cllog"))
+            {
+                long long n = 0;
+                bool rd = E().count(o, "Electrocollar", n);
+                LOG("NOLA cloot: coleira de " + hid + ": fim de saque avisado ao jogo (Electrocollar no corpo: " + (rd ? lld(n) : std::string("?")) + "; sem coleira o marcador e o bipe somem)");
+            }
             if (!clXOn() || !o || !E().lootMark(o)) return;
             if (!FON("cllog")) return;
             Counts c;

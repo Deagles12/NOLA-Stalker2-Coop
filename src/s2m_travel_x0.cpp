@@ -382,6 +382,7 @@ X0_MODULE(travel)
         s2m_travel_leash_check(r, p);
     });
     m01::ext().remote_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_remote_cine(); };
+    m01::ext().local_cine = [] { return g_env.pcCinematicLocked(); };
     s2m::damage::links().host_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_cine_on(); };
     s2m::damage::links().cine_frozen = [] { return x0::fi("godown", 1) == 1 && x0::port(x0::Mod::travel) && s2m_travel_frozen(); };
     s2m::damage::links().god_other = [] { return x0::fi("godown", 1) == 1 && ((x0::port(x0::Mod::travel) && s2m_travel_god_held()) || s2m_session_em_god()); };

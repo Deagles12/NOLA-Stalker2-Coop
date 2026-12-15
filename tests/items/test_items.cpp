@@ -34,12 +34,16 @@ struct Act
     bool sim = false;
     bool fell = false;
     bool mk = false;
+    bool collar = false;
+    bool collarMark = false;
     bool mut = false;
     bool own = false;
     std::string mesh;
     double mh = 0;
     long long uid = 0;
     std::map<std::string, long long> inv;
+    bool wornOn = false;
+    std::map<int, std::string> worn;
     std::vector<s2x_is::Inst> st;
     long long money = 0;
     std::vector<std::pair<std::string, bool>> ic;
@@ -557,6 +561,30 @@ class Fake : public Env
         out = f == a->inv.end() ? 0 : f->second;
         return true;
     }
+    bool worn(Obj o, std::string& out) override
+    {
+        out.clear();
+        Act* a = act(o);
+        if (!a || !a->wornOn) return false;
+        for (auto& kv : a->worn)
+        {
+            if (!out.empty()) out += ",";
+            out += std::to_string(kv.first) + "=" + kv.second;
+        }
+        return true;
+    }
+    bool unequip(Obj o, int slot, std::string& err) override
+    {
+        err.clear();
+        Act* a = act(o);
+        if (!a || !a->wornOn) { err = "sem slots"; return false; }
+        auto it = a->worn.find(slot);
+        if (it == a->worn.end()) { err = "vazio"; return false; }
+        a->inv[it->second] += 1;
+        emit("STUB unequip " + std::to_string(slot) + " " + it->second);
+        a->worn.erase(it);
+        return true;
+    }
     std::optional<long long> guid(Obj o) override
     {
         Act* a = act(o);
@@ -848,6 +876,16 @@ class Fake : public Env
         emit("STUB lootmark " + a->name + " " + (a->mk ? "1" : "0"));
         return true;
     }
+    bool lootDone(Obj o) override
+    {
+        Act* a = act(o);
+        if (!a || !a->collar) return false;
+        long long n = 0;
+        for (auto& kv : a->inv) if (kv.first == "Electrocollar") n = kv.second;
+        if (n <= 0) a->collarMark = false;
+        emit("STUB lootdone " + a->name + " marker=" + (a->collarMark ? "1" : "0"));
+        return true;
+    }
     void gcFeed(int mode, const std::vector<uint64_t>& keep) override
     {
         gcMode = mode;
@@ -952,6 +990,16 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
     {
         Act& a = F.acts[(size_t)F.byName["BP_AI_Human_C_" + w[1]]];
         a.mk = Fake::stockMark(a);
+    }
+    else if (c == "collar")
+    {
+        auto f = F.byName.find(w[1]);
+        if (f != F.byName.end()) { F.acts[(size_t)f->second].collar = true; F.acts[(size_t)f->second].collarMark = true; }
+    }
+    else if (c == "collarmark")
+    {
+        auto f = F.byName.find(w[1]);
+        emit("COLLARMARK " + w[1] + " " + (f != F.byName.end() && F.acts[(size_t)f->second].collarMark ? "1" : "0"));
     }
     else if (c == "marker")
     {
@@ -1293,6 +1341,79 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         F.byName[a.name] = (int)F.acts.size() - 1;
     }
     else if (c == "nodeapply") F.nodeApply = w[1] == "1";
+    else if (c == "slots")
+    {
+        Act& me = F.acts[0];
+        me.wornOn = true;
+        me.worn.clear();
+        if (w[1] != "-")
+        {
+            size_t p = 0;
+            while (p < w[1].size())
+            {
+                size_t e = w[1].find(',', p);
+                std::string t = w[1].substr(p, e == std::string::npos ? std::string::npos : e - p);
+                p = e == std::string::npos ? w[1].size() : e + 1;
+                size_t q = t.find('=');
+                if (q == std::string::npos || q == 0) continue;
+                int slot = (int)num(t.substr(0, q));
+                if (slot >= 1 && slot <= 16) me.worn[slot] = t.substr(q + 1);
+            }
+        }
+    }
+    else if (c == "dropslot")
+    {
+        F.loadMeshes();
+        int slot = (int)num(w[2]);
+        auto it = F.acts[0].worn.find(slot);
+        if (it == F.acts[0].worn.end()) emit("BAD " + l);
+        else
+        {
+            std::string sid = it->second;
+            F.acts[0].worn.erase(it);
+            Act a;
+            a.name = w[1];
+            a.cls = "BP_StaticItemContainer_C";
+            a.mesh = F.sid2mesh[sid];
+            a.pos = {num(w[3]), num(w[4]), num(w[5])};
+            a.cont = true;
+            F.acts.push_back(a);
+            F.byName[a.name] = (int)F.acts.size() - 1;
+        }
+    }
+    else if (c == "unslot")
+    {
+        int slot = (int)num(w[1]);
+        auto it = F.acts[0].worn.find(slot);
+        if (it == F.acts[0].worn.end()) emit("BAD " + l);
+        else
+        {
+            F.acts[0].inv[it->second] += 1;
+            F.acts[0].worn.erase(it);
+        }
+    }
+    else if (c == "pickupslot")
+    {
+        auto f = F.byName.find(w[1]);
+        if (f != F.byName.end()) F.acts[(size_t)f->second].pos = {0, 0, 0};
+        int slot = (int)num(w[2]);
+        if (slot >= 1 && slot <= 16)
+        {
+            F.acts[0].wornOn = true;
+            F.acts[0].worn[slot] = w[3];
+        }
+    }
+    else if (c == "hold")
+    {
+        std::string slots;
+        if (F.acts[0].wornOn)
+            for (auto& kv : F.acts[0].worn) slots += (slots.empty() ? "" : ",") + std::to_string(kv.first) + "=" + kv.second;
+        if (slots.empty()) slots = "-";
+        std::string bag;
+        for (auto& kv : F.acts[0].inv) if (kv.second > 0) bag += (bag.empty() ? "" : ",") + kv.first + "*" + std::to_string(kv.second);
+        if (bag.empty()) bag = "-";
+        emit("HOLD slots=" + slots + " bag=" + bag);
+    }
     else if (c == "dropitem")
     {
         F.loadMeshes();

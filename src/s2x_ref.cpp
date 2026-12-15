@@ -917,6 +917,17 @@ namespace x0
         return st.valid() && data > 0x10000;
     }
 
+    std::vector<std::wstring> fn_params(const Ref& self, const wchar_t* fn)
+    {
+        std::vector<std::wstring> out;
+        UObject* o = self.get();
+        if (!o || !fn) return out;
+        UFunction* f = fn_of(o, fn);
+        if (!f) return out;
+        for (FProperty* p : f->ForEachProperty()) out.push_back(p->GetName());
+        return out;
+    }
+
     std::vector<std::pair<uint64_t, int64_t>> struct_props(const Ref& cls, const wchar_t* structName)
     {
         std::vector<std::pair<uint64_t, int64_t>> out;

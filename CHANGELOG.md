@@ -2,6 +2,32 @@
 
 [← Back to the overview](README.md)
 
+## v1.6.3 (2026-12-15)
+
+For the latest STALKER 2 game update (Steam build 27328483). Every player in the session must use the same version: update everyone to v1.6.3.
+
+Previous version: v1.6.2. v1.6.2 does not run on the updated game: it detects the new build, shows a message and leaves the game unmodded.
+
+### Game update
+- **Works on the updated game:** NOLA is ported to Steam build 27328483. On start it checks the game build and turns itself off with a message if the game does not match, so a future game update cannot crash a session.
+
+### Fixed
+- **Host dialogue for the joiner:** the joiner now sees the lines of the host's NPC conversations as subtitles (dialog window and job talk) within 30 m ([issue #40](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/40)).
+- **Technician Khors during an emission:** Khors stays put and the joiner's upgrade menu stays open through the whole emission ([issue #71](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/71)).
+- **Detected alert for the joiner:** enemies hunting the joiner now trigger the detected alert and the red band under the compass on the joiner's screen ([issue #87](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/87)).
+- **Dog collars:** a collar looted by the other player no longer leaves its loot marker and beep on this PC ([issue #89](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/89)).
+- **Floating black mask:** a joiner's body keeps its face after a death and reload, with no mask floating above it ([issue #97](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/97)).
+- **Other players in cutscenes:** the other players are hidden while you watch a cutscene ([issue #111](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/111)).
+- **Breakable ammo boxes:** a box broken by one player while the other is far away is broken for the other player too when they arrive, with no second loot ([issue #122](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/122)).
+- **Zombies:** zombie knockdowns follow the game's rules on both PCs, killed zombies fall for everyone, and the joiner's head shots and knife kills finish them for good ([issue #77](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/77), [issue #101](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/101), [issue #102](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/102)).
+- **Psy effect after leaving the area:** a psy field effect left behind is removed, and a revive starts the psy bar from 0 ([issue #73](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/73)).
+- **Burer shield:** the joiner sees the Burer's telekinetic shield come and go with the host's ([issue #120](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/120), shield part only).
+
+### Notes and known issues
+- Thanks to hmaiviet for two contributions in this version: drops taken straight off a gear slot are sent to the host ([issue #118](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/118), not yet confirmed in game), and groundwork for giving the guest a bolt when the host skipped the prologue ([issue #113](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/113), still open: it does not take effect in game yet).
+- Still open: the Burer's disarm, push and thrown objects ([issue #120](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/120)), the weaker Slag Heap radiation field in co-op ([issue #91](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/91), now logged for diagnosis), the stash take race ([issue #93](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/93)) and anomaly damage for the guest ([issue #58](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/58)).
+- Known issue: a joiner crash reported in 3-player sessions after a host gear change ([issue #110](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/110)) is still being investigated.
+
 ## v1.6.2 (2026-12-14)
 
 For STALKER 2 patch 2.1 (Steam build 26123434). Every player in the session must use the same version: update everyone to v1.6.2.

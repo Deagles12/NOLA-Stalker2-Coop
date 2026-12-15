@@ -92,7 +92,7 @@ def run_lua(scn, body):
     return LEGACY_RE.sub(lambda m: LEGACY[m.group(0)], kept)
 
 
-TWIN_FLAGS = ["revimm=0"]
+TWIN_FLAGS = ["revimm=0", "psyguard=0"]
 
 
 def run_cpp(path, flags=()):

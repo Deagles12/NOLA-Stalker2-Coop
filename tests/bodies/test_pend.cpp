@@ -24,6 +24,10 @@ int main()
     check(lg::pend_hit(false, true, 100000, 90000, 1e9, 3000, 0, 5000), "puppet adoption may take a body that existed before");
     check(!lg::pend_hit(false, false, 5000, 90000, 1e9, 0, 0, 5000), "a target hp is not a puppet");
     check(!lg::pend_hit(false, false, 100000, 90000, 1e9, 5000, 0, 5000), "puppet outside pupadoptr");
+    check(lg::pup_hidden(false, false, true, true), "#123: own cutscene hides the other player's puppet");
+    check(!lg::pup_hidden(false, false, true, false), "#123: cutscene over, the puppet is back");
+    check(!lg::pup_hidden(false, false, false, true), "#123: cinehide=0 keeps the old behaviour");
+    check(lg::pup_hidden(true, false, false, false) && lg::pup_hidden(false, true, false, false), "away and puplook wait still hide");
     std::printf(fails ? "pend: %d FAIL\n" : "pend: all ok\n", fails);
     return fails ? 1 : 0;
 }

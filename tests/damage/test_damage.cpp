@@ -23,7 +23,7 @@ namespace
         std::string id, full;
         int kind = 0;
         double hp = 100, mx = 100, bleed = 0, rad = 0, psy = 0, x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, capr = 34, caph = 88;
-        bool alive = true, wounded = false, live = true, pawn = false, god = false;
+        bool alive = true, wounded = false, live = true, pawn = false, god = false, zombie = false;
         int64_t uid = -1;
         int focus = -1, cm = -1, cap = -1, pwn = -1;
     };
@@ -146,6 +146,7 @@ namespace
             return true;
         }
         if (f == "IsWounded") { c.rbool = o.wounded; return true; }
+        if (f == "IsZombie") { if (!o.pawn) return false; c.rbool = o.zombie; return true; }
         if (f == "IsFallingWounded") { c.rbool = false; return true; }
         if (f == "K2_GetActorLocation") { c.rvec = {o.x, o.y, o.z}; return true; }
         if (f == "K2_TeleportTo") {
@@ -644,6 +645,12 @@ extern "C" int s2m_life_kdhold(uint64_t, int on)
 }
 
 extern "C" double s2m_life_kdout_left(uint64_t) { return KDOUT; }
+extern "C" int s2n_nat_ds_src(int, long long* n, double* sum)
+{
+    *n = 0;
+    *sum = 0;
+    return 0;
+}
 
 extern "C" double s2m_life_lowhp() { return LOWHP; }
 
@@ -818,6 +825,7 @@ int main(int argc, char** argv)
             else if (k == "uid") W[i].uid = std::strtoll(a[2].c_str(), nullptr, 10);
             else if (k == "focus") W[i].focus = find(a[2]);
             else if (k == "wounded") W[i].wounded = a[2] == "1";
+            else if (k == "zombie") W[i].zombie = a[2] == "1";
             else if (k == "vel") { W[i].vx = D(2); W[i].vy = D(3); W[i].vz = D(4); }
             else if (k == "pos") { W[i].x = D(2); W[i].y = D(3); W[i].z = D(4); }
         }

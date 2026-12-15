@@ -40,7 +40,7 @@ namespace
         __try
         {
             if (!ipu) return false;
-            uintptr_t gp = *reinterpret_cast<volatile uintptr_t*>(exe() + 0xa2c85a8);
+            uintptr_t gp = *reinterpret_cast<volatile uintptr_t*>(exe() + 0xa2cf618);
             if (!gp) return false;
             double t = *reinterpret_cast<volatile double*>(gp + 0xa0);
             float p = *reinterpret_cast<volatile float*>(ipu + 0x40);

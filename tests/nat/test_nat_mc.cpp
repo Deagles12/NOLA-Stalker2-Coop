@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <initializer_list>
 #include <random>
 #include <string>
@@ -10,6 +11,7 @@
 #include <unordered_set>
 #include <vector>
 #include "../../src/s2n_mc.h"
+#include "../../src/s2n_mab.h"
 #include "../../src/s2m_cgcmc_logic.h"
 
 namespace ag
@@ -360,14 +362,14 @@ static void t_aggro()
     if (!g_base) return;
     commit(g_base + 0x9eec000, 0x1000);
     commit(g_base + 0xb84000, 0x2000);
-    commit(g_base + 0x9eda000, 0x1000);
+    commit(g_base + 0x9ee1000, 0x1000);
     commit(g_base + 0xaee000, 0x2000);
     commit(g_base + 0x1000000, 0x4000);
     pad(0xb852e8, 1); pad(0xb84f05, 2); pad(0xb850e0, 3); pad(0xb851c9, 4);
     pad(0xaeefbe, 1); pad(0xaeea4f, 2); pad(0xaeec19, 3); pad(0xaeecfc, 4);
     const uint32_t PL = 0x1111;
     *reinterpret_cast<uint32_t*>(g_base + 0x9eec140) = PL;
-    *reinterpret_cast<uint32_t*>(g_base + 0x9eda140) = PL;
+    *reinterpret_cast<uint32_t*>(g_base + 0x9ee1140) = PL;
     uint8_t* stN = g_base + 0x1000000;
     uint8_t* stO = g_base + 0x1001000;
     auto* dN = reinterpret_cast<ag::AgData*>(stN + 0x800);
@@ -995,6 +997,40 @@ static void t_deadlive()
     CHECK(!s2nmc::dead_live_rehide(true, true) && !s2nmc::dead_live_rehide(false, false), "deadlive: no re-hide when still hidden or not hidden for a live host NPC");
 }
 
+static void t_zfinal()
+{
+    using namespace s2nmc;
+    // host: a knocked-down zombie (IsAlive false, IsZombie still set) is a live row with the knockdown bit, never a death
+    CHECK(zkd_host(true, false, true) && host_live(true, false, true), "zfinal: #103 a body-shot zombie the game only knocked down is sent as knocked down, not as dead");
+    CHECK(!zkd_host(true, false, false) && !host_live(true, false, false), "zfinal: a final death (zombie flag cleared by the head shot / finishing blow) is sent as death");
+    CHECK(!zkd_host(true, true, true) && host_live(true, true, true), "zfinal: a zombie on its feet is a plain live row");
+    CHECK(!zkd_host(false, false, true) && !host_live(false, false, true), "zfinal: natzfinal=0 sends a knockdown as a death (old behaviour)");
+    CHECK((kZKd & 0x1FFFFFFFu) == 0, "zfinal: the knockdown row bit does not collide with bits 0-28 (gait, mab, hid, cur)");
+    // client copy of a knocked-down host zombie
+    CHECK(zkd_client(true, true, false, true, 0) == ZK_DOWN, "zfinal: the host zombie is down -> the copy is knocked down (body shot)");
+    CHECK(zkd_client(true, true, true, false, 0) == ZK_HOLD, "zfinal: the copy stays down while the host zombie lies");
+    CHECK(zkd_client(true, false, true, true, 0.3) == ZK_UP, "zfinal: the host zombie got up (~6 s) and the copy got up by itself -> driven again");
+    CHECK(zkd_client(true, false, true, false, 3.0) == ZK_WAIT, "zfinal: the copy gets time to get up by itself");
+    CHECK(zkd_client(true, false, true, false, kZkUpWait) == ZK_RESYNC, "zfinal: a copy that never gets up (it really died) is remade");
+    CHECK(zkd_client(true, false, true, false, 0.1, false) == ZK_RESYNC, "zfinal: a copy that is no game zombie cannot get up: remade as the host one stands");
+    CHECK(zkd_client(true, false, true, false, 0.1, true) == ZK_WAIT, "zfinal: a game-zombie copy still gets its time");
+    CHECK(zkd_client(true, true, true, false, 0, false) == ZK_HOLD, "zfinal: while the host one lies a non-zombie copy just stays down");
+    CHECK(zomb_spawn_sid(true, "GeneralZombie_Military", 0) == "GeneralZombie_Military_Stormtrooper", "zfinal: a zombie row copy is spawned from the zombie spawn SID");
+    CHECK(zomb_spawn_sid(true, "GeneralZombie_Duty_Stormtrooper", 1) == "GeneralZombie_Duty_Stormtrooper", "zfinal: a spawn SID already given stays");
+    CHECK(zomb_spawn_sid(true, "GeneralZombie_Military", kZombSpawnTries).empty() && zomb_spawn_sid(false, "GeneralZombie_Military", 0).empty(), "zfinal: 2 tries, off with natzfinal=0");
+    CHECK(zomb_spawn_sid(true, "GeneralNPC_Bandit", 0).empty() && zomb_spawn_sid(true, "", 0).empty() && zomb_spawn_sid(true, "GeneralZombie_", 0).empty(), "zfinal: no zombie spawn SID for other NPCs");
+    CHECK(zkd_client(true, false, false, true, 0) == ZK_NONE && zkd_client(false, true, false, true, 0) == ZK_NONE, "zfinal: live rows and natzfinal=0 do nothing");
+    CHECK(zk_reknock(true, 1.5, 1) && !zk_reknock(true, 0.5, 1) && !zk_reknock(false, 5, 1) && !zk_reknock(true, 5, kZkTries), "zfinal: a copy that got up before the host one is knocked down again, at most 3 times");
+    // host: a dead row whose NPC is alive again is logged (checks 0.5 s apart, 120 s, humans only)
+    CHECK(zf_check(true, false, 0.1, 1e9) && !zf_check(true, false, 1.0, 0.2), "zfinal: revival checks are 0.5 s apart");
+    CHECK(!zf_check(true, true, 0.1, 1e9) && !zf_check(true, false, 121.0, 1e9) && !zf_check(false, false, 0.1, 1e9), "zfinal: no revival check for mutants, after 120 s or with natzfinal=0");
+    // dead or knocked-down rows carry no shots; a dead or knocked copy drops shots stamped after its death/knockdown (#68)
+    CHECK(!dead_row_shot(true, true) && dead_row_shot(true, false) && dead_row_shot(false, true), "zfinal: the host keeps no new shot of a dead or knocked-down row");
+    CHECK(!dead_copy_shot(true, true, 10.5, 10.0), "zfinal: a shot after the copy's death/knockdown is not fired by the copy");
+    CHECK(dead_copy_shot(true, true, 9.9, 10.0), "zfinal: a shot fired just before the death still plays");
+    CHECK(dead_copy_shot(true, false, 10.5, 10.0) && dead_copy_shot(false, true, 10.5, 10.0), "zfinal: live copies and natzfinal=0 play every shot");
+}
+
 static void t_dead_mutant_audio()
 {
     s2nmc::DeadMutantAudio audio;
@@ -1204,6 +1240,106 @@ static void t_vendsync()
     CHECK(s2nmc::vend_hand_db(true, true, false, 99) == 1, "vendgrace: aiming / talking still lets the body go at once");
     CHECK(s2nmc::vend_hand_db(false, false, true, 0.0) == -1, "vendgrace: a vendor that turns soft is taken back at once");
     CHECK(s2nmc::vend_hand_db(true, true, true, 0.0) == 0 && s2nmc::vend_hand_db(true, false, false, 0.0) == 0, "vendgrace: no change when the state matches");
+    // #62 natvendanc: Khors' local emission AI walked him off the still host spot during the upgrade dialog
+    CHECK(s2nmc::vend_anchor(true, true, true, false, 450, false) == 1, "vendanc: local-AI vendor 4.5 m off a still host spot is anchored");
+    CHECK(s2nmc::vend_anchor(true, true, true, false, 200, false) == 0, "vendanc: 2 m of local idle drift is left alone");
+    CHECK(s2nmc::vend_anchor(true, true, true, true, 900, false) == 0, "vendanc: the host's vendor walks: no anchor");
+    CHECK(s2nmc::vend_anchor(true, true, false, false, 900, false) == 0, "vendanc: a following vendor not in a dialog is kin-driven: no anchor");
+    CHECK(s2nmc::vend_anchor(true, false, true, false, 900, false) == 0, "vendanc: not a vendor row: no anchor");
+    CHECK(s2nmc::vend_anchor(false, true, true, false, 900, false) == 0 && s2nmc::vend_anchor(false, true, true, false, 0, true) == -1,
+          "vendanc: flag off: never anchors, a held body is released");
+    CHECK(s2nmc::vend_anchor(true, true, true, false, 50, true) == 0, "vendanc: held at the spot: keep");
+    CHECK(s2nmc::vend_anchor(true, true, true, false, 400, true) == 2, "vendanc: held but walked off again: snap back");
+    CHECK(s2nmc::vend_anchor(true, true, true, true, 0, true) == -1, "vendanc: the host's vendor moves: released");
+    CHECK(s2nmc::vend_anchor(true, true, false, false, 0, true) == -1, "vendanc: the dialog closed (body is the copy's again): released");
+    // #74 natfoe: host marks hostile engaged NPCs; the guest registers them in its player's observer list and turns the relation
+    CHECK(s2nmc::foe_host(true, true, true) && !s2nmc::foe_host(true, false, true) && !s2nmc::foe_host(true, true, false) && !s2nmc::foe_host(false, true, true),
+          "natfoe host: only an alive NPC in threat that focuses a player is kFoe");
+    CHECK((s2nmc::kFoe & (s2nmc::kSeat | s2nmab::kMut | s2nmab::kMon | s2nmab::kInvOk | s2nmab::kInv | s2nmab::kCurOk | s2nmab::kCurQ | (1u << 23) | (7u << 11) | 0xFFFu | s2nmc::kZKd)) == 0,
+          "natfoe: kFoe bit is free in the row flags");
+    CHECK(s2nmc::foe_rel(3, true) == -1000 && s2nmc::foe_rel(3, false) == 0 && s2nmc::foe_rel(1, true) == 0, "natfoe: enemy relation only with bit 2 while kFoe");
+    CHECK(s2nmc::foe_obs(3, true, false, 99, 0) == 1, "natfoe: first kFoe row adds the copy to the observer list");
+    CHECK(s2nmc::foe_obs(3, true, true, 0.2, 0) == 0 && s2nmc::foe_obs(3, true, true, 0.5, 0) == 1, "natfoe: refreshed every 0.5 s while kFoe holds");
+    CHECK(s2nmc::foe_obs(3, false, true, 9, 1.0) == 0 && s2nmc::foe_obs(3, false, true, 9, 3.0) == -1, "natfoe: removed 3 s after the host drops kFoe");
+    CHECK(s2nmc::foe_obs(2, true, true, 9, 0) == -1 && s2nmc::foe_obs(2, true, false, 9, 0) == 0, "natfoe: bit 1 off: never listed, a listed copy is removed");
+    CHECK(s2nmc::foe_pid_ok(0) && s2nmc::foe_pid_ok(1810) && !s2nmc::foe_pid_ok(s2nmc::kNoPid), "natfoe: the local player uid 0 is a valid relation target (only 0xFFFFFFFF = no player)");
+    CHECK(s2nmc::foe_rel_value(s2nmc::foe_rel(7, true), 1000) == -1000 && s2nmc::foe_rel_value(s2nmc::foe_rel(7, false), 1000) == 1000 &&
+              s2nmc::foe_rel_value(0, -1000) == -1000,
+          "natfoe: enemy while kFoe, then the relation read before the first write comes back");
+    CHECK(s2nmc::foe_probe_now(7, false, false) && !s2nmc::foe_probe_now(7, true, false) && !s2nmc::foe_probe_now(7, false, true) && !s2nmc::foe_probe_now(3, false, false),
+          "natfoe bit 4: one HUD probe per listing, on the first refresh");
+    CHECK(s2nmc::foe_hud_force(15, false, true, true, true) && !s2nmc::foe_hud_force(7, false, true, true, true),
+          "natfoe bit 8: the HUD collector's 'not hostile' becomes hostile for a listed copy vs the local player");
+    CHECK(!s2nmc::foe_hud_force(15, false, false, true, true) && !s2nmc::foe_hud_force(15, false, true, false, true) &&
+              !s2nmc::foe_hud_force(15, false, true, true, false) && !s2nmc::foe_hud_force(15, true, true, true, true),
+          "natfoe bit 8: other call sites (AI targeting), other targets, unlisted observers and a game 'yes' keep the game's answer");
+    {
+        // bit 16: a listing held 120 s with a refresh every kFoeEvery stays inside the collector's first-seen and last-seen windows
+        bool ok = true;
+        double lastWrite = 0;
+        for (double t = 0; t <= 120; t += 0.05)
+        {
+            if (s2nmc::foe_obs(31, true, true, t - lastWrite, 0) == 1) lastWrite = t;
+            ok = ok && t - lastWrite <= s2nmc::kObsFirstWin && t - lastWrite <= s2nmc::kObsLastWin;
+        }
+        CHECK(ok && s2nmc::kFoeEvery < s2nmc::kObsLastWin, "natfoe bit 16: the 0.5 s refresh keeps a listed copy fresh for the whole kFoe");
+        CHECK(s2nmc::foe_obs(31, false, true, 0.1, 2.9) == 0 && s2nmc::foe_obs(31, false, true, 0.1, 3.0) == -1, "natfoe bit 16: still leaves 3 s after kFoe ends");
+    }
+    // #129 natshield: host shield actor -> kShield; guest spawns / destroys the shield on the copy
+    CHECK((s2nmc::kShield & (s2nmc::kFoe | s2nmc::kZKd | s2nmab::kCurOk | s2nmab::kCurQ | s2nmab::kInv | (1u << 23))) == 0, "natshield: kShield bit is free");
+    {
+        // the row prints fl with %u and the guest reads it with %u: bit 31 survives the round trip
+        char rb[32]; unsigned back = 0;
+        snprintf(rb, sizeof rb, "%u", (unsigned)(s2nmc::kShield | s2nmc::kFoe | s2nmc::kZKd | 1u));
+        CHECK(sscanf_s(rb, "%u", &back) == 1 && back == (s2nmc::kShield | s2nmc::kFoe | s2nmc::kZKd | 1u), "natshield: bits 29-31 survive the %u row round trip");
+    }
+    CHECK(s2nmc::shield_edge(true, true, false, 0) == 1 && s2nmc::shield_edge(true, true, true, 0) == 0, "natshield: rising edge spawns once");
+    CHECK(s2nmc::shield_edge(true, false, true, 0.5) == 0 && s2nmc::shield_edge(true, false, true, 1.0) == -1, "natshield: falling edge after 1 s removes");
+    CHECK(s2nmc::shield_edge(false, true, true, 0) == -1 && s2nmc::shield_edge(false, true, false, 0) == 0, "natshield: flag off removes and never spawns");
+    {
+        // #74 crash guard: replay tear_first's walk over kTearOrder against a model of the observer list and the copy's slot; the
+        // HUD reads every listed slot's AI chain, so at the moment the body is freed the copy must already be out of the list.
+        using s2nmc::Tear;
+        CHECK(s2nmc::tear_pos(Tear::ListOut) == 0 && s2nmc::tear_pos(Tear::ListOut) < s2nmc::tear_pos(Tear::ShieldOff) &&
+              s2nmc::tear_pos(Tear::ShieldOff) < s2nmc::tear_pos(Tear::BodyFree), "natfoe: list entry leaves before the shield and the body");
+        std::vector<int> listed = {7, 42}, freed;
+        bool unsafe = false, shield = true;
+        auto hud = [&] { for (int u : listed) for (int f : freed) if (u == f) unsafe = true; };
+        for (auto t : s2nmc::kTearOrder)
+        {
+            if (t == Tear::ListOut) listed.erase(std::remove(listed.begin(), listed.end(), 42), listed.end());
+            else if (t == Tear::ShieldOff) shield = false;
+            else if (t == Tear::BodyFree) freed.push_back(42);
+            hud();
+        }
+        CHECK(!unsafe && !shield && listed == std::vector<int>{7}, "natfoe: a HUD read after every teardown step never meets a freed listed slot");
+        CHECK(!s2nmc::foe_add_ok(8) && !s2nmc::foe_add_ok(2) && !s2nmc::foe_add_ok(9) && s2nmc::foe_add_ok(0), "natfoe: add only when the slot AI chain answers");
+        CHECK(s2nmc::foe_keep(true, true, 0) && !s2nmc::foe_keep(true, true, 8) && !s2nmc::foe_keep(true, false, 0) && !s2nmc::foe_keep(false, true, 0),
+              "natfoe: sweep drops a listed copy that is not LIVE, has no body or lost its AI chain");
+    }
+    {
+        // #129 natbrfx: Burer disarm / push / thrown object on a joiner
+        using namespace s2nmc;
+        CHECK(bx_kind(0x36) == kBxDisarm && bx_kind(0x33) == kBxKnock && bx_kind(0x34) == kBxKnock && bx_kind(0x35) == kBxKnock &&
+              bx_kind(0x1F) == 0 && bx_kind(0x1B) == 0 && bx_kind(0x37) == 0, "natbrfx: DragWeapon = disarm, KnockDown* = push, damage / speed effects are not events");
+        CHECK(bx_send(7, kBxDisarm, 1234, 77, 9) && bx_send(7, kBxKnock, 1234, 77, 9), "natbrfx host: an NPC's disarm / knockdown on a joiner is sent");
+        CHECK(!bx_send(7, kBxDisarm, 0xFFFFFFFEu, 77, 9) && !bx_send(7, kBxKnock, 77, 77, 9), "natbrfx host: no source, or the host player itself, is not sent");
+        CHECK(!bx_send(6, kBxDisarm, 1234, 77, 9) && !bx_send(5, kBxKnock, 1234, 77, 9) && !bx_send(0, kBxKnock, 1234, 77, 9), "natbrfx host: each kind has its own flag bit");
+        CHECK(!bx_send(7, kBxKnock, 1234, 77, 0.2) && bx_send(7, kBxKnock, 1234, 77, 0.5), "natbrfx host: one event per kind per 0.5 s");
+        CHECK(!bx_send(7, 0, 1234, 77, 9), "natbrfx host: other effect types are never sent");
+        CHECK(bx_apply(7, kBxDisarm, true, true, false, true) == kBxDisarm && bx_apply(7, kBxKnock, true, true, false, false) == kBxKnock,
+              "natbrfx joiner: disarm with a weapon in hand, knockdown always");
+        CHECK(bx_apply(7, kBxDisarm, true, true, false, false) == 0, "natbrfx joiner: no weapon in hand, no disarm (like the game's case 0x36)");
+        CHECK(bx_apply(7, kBxKnock, false, true, false, true) == 0 && bx_apply(7, kBxKnock, true, false, false, true) == 0 &&
+              bx_apply(7, kBxKnock, true, true, true, true) == 0, "natbrfx joiner: never when dead, gated (cutscene / downed) or spawn-protected");
+        CHECK(bx_apply(5, kBxKnock, true, true, false, true) == 0 && bx_apply(6, kBxDisarm, true, true, false, true) == 0, "natbrfx joiner: flag bits honoured");
+        CHECK(bx_pup_fwd(7, true, true) && !bx_pup_fwd(7, true, false) && !bx_pup_fwd(7, false, true) && !bx_pup_fwd(3, true, true),
+              "natbrfx: only a Burer's hit on the puppet is forwarded, with bit 4");
+        // the joiner applies a host event once although every snapshot repeats it for kBxKeepMs
+        std::unordered_set<int> seen; int applied = 0;
+        for (int snap = 0; snap < 30; ++snap) { int seq = 41; if (snap * 50 <= kBxKeepMs && seen.insert(seq).second) ++applied; }
+        CHECK(applied == 1 && kBxKeepMs >= 1000, "natbrfx: a repeated seq is applied once");
+    }
     // natdmg host capture: friendly fire. A hit on a joiner's puppet by a friendly NPC carries that NPC's id like any attacker and is
     // forwarded (no friend/foe check); only no-attacker, the host player itself, bleeding and an idle view are dropped.
     const uint32_t hostPl = 0x101, friendly = 0x92f, hostile = 0x92e;
@@ -1620,6 +1756,7 @@ int main()
     t_uidnm();
     t_deadpos();
     t_deadlive();
+    t_zfinal();
     t_dead_mutant_audio();
     t_corpse_restore();
     t_hotdead();

@@ -212,8 +212,69 @@ static void t_far_mesh_cache()
           "cache rows require a mesh path and a valid visibility flag");
 }
 
+// #99: a parked puppet body of another player was taken (cross-player adoption, forced redress on a live body); the
+// redress kept the gas mask but lost the face under it, puplook gave up with missing=1 and showed the body anyway
+static void t_mask_fix()
+{
+    // look_redo: only after every settle try missed, at most kFixMax times per body, never with the flag off
+    CHECK(!s2npl::look_redo(true, 0, s2npl::kSettleTries, 0), "nothing missing: no redress");
+    CHECK(!s2npl::look_redo(true, 1, 1, 0), "still within the settle tries: keep retrying, no redress yet");
+    CHECK(s2npl::look_redo(true, 1, s2npl::kSettleTries, 0), "missing=1 after every try (the live #99 line): dress the body again");
+    CHECK(!s2npl::look_redo(true, 1, s2npl::kSettleTries, s2npl::kFixMax), "already dressed again once: show it, no loop");
+    CHECK(!s2npl::look_redo(false, 1, s2npl::kSettleTries, 0), "puplookredo=0: old behaviour");
+    // simulate the settle loop: parts stay missing the first round, come back after the forced redress
+    int tries = 0, fixes = 0, redresses = 0, rounds = 0;
+    bool done = false;
+    while (!done && rounds < 100)
+    {
+        ++rounds;
+        int miss = redresses == 0 ? 1 : 0;
+        ++tries;
+        if (s2npl::retry(miss, tries)) continue;
+        if (s2npl::look_redo(true, miss, tries, fixes)) { ++fixes; ++redresses; tries = 0; continue; }
+        done = true;
+    }
+    CHECK(done && redresses == 1 && tries == 1, "missing face: one redress, then the parts are all set (tries=%d redresses=%d)", tries, redresses);
+    // a part that never loads: one redress, then the body is shown (no endless hidden body)
+    tries = fixes = redresses = rounds = 0;
+    done = false;
+    while (!done && rounds < 100)
+    {
+        ++rounds;
+        ++tries;
+        if (s2npl::retry(1, tries)) continue;
+        if (s2npl::look_redo(true, 1, tries, fixes)) { ++fixes; ++redresses; tries = 0; continue; }
+        done = true;
+    }
+    CHECK(done && redresses == s2npl::kFixMax && rounds == s2npl::kSettleTries * (s2npl::kFixMax + 1), "part never loads: bounded (rounds=%d)", rounds);
+
+    // adopt_ok (pupown): a parked body of a player still in the session is not taken by another player's view
+    CHECK(s2npl::adopt_ok(true, -1, 1, false), "never a puppet (fresh spawn): take it");
+    CHECK(s2npl::adopt_ok(true, 1, 1, true), "my own parked body: take it back");
+    CHECK(!s2npl::adopt_ok(true, 2, 1, true), "the live #99 case: pid 2's parked body is not taken for pid 1");
+    CHECK(s2npl::adopt_ok(true, 2, 1, false), "its player left: the body is free");
+    CHECK(s2npl::adopt_ok(false, 2, 1, true), "pupown=0: old behaviour");
+}
+
+// live 2026-12-14: Jemmy_Neutral_Armor asks for STA_09_a_MeshGenerator, the game dresses STA_09_a_LR_MeshGenerator
+static void t_lr_variant()
+{
+    CHECK(s2npl::sid_same("STA_09_a_LR_MeshGenerator", "STA_09_a_MeshGenerator"), "LR variant is the same armor look");
+    CHECK(s2npl::sid_same("STA_09_a_MeshGenerator", "STA_09_a_LR_MeshGenerator"), "both ways");
+    CHECK(!s2npl::sid_same("STA_03_a_LR_MeshGenerator", "STA_09_a_MeshGenerator"), "another armor stays different");
+    CHECK(!s2npl::sid_same("", "STA_09_a_MeshGenerator"), "empty never matches");
+    CHECK(s2npl::plan(true, "STA_09_a_LR_MeshGenerator", "p", "STA_09_a_MeshGenerator", "").act == s2npl::Act::capture,
+          "after the roll the LR body is captured, no second redress");
+    CHECK(s2npl::plan(true, "STA_09_a_LR_MeshGenerator", "p", "STA_09_a_MeshGenerator", "STA_09_a_LR_MeshGenerator/p").act == s2npl::Act::keep,
+          "saved LR look on the same body: kept");
+    CHECK(s2npl::plan(true, "STA_03_a_LR_MeshGenerator", "q", "STA_09_a_MeshGenerator", "STA_09_a_LR_MeshGenerator/p").act == s2npl::Act::apply,
+          "new body after a death: the saved LR look is put on it");
+    CHECK(s2npl::plan(true, "STA_03_a_LR_MeshGenerator", "q", "STA_09_a_MeshGenerator", "").act == s2npl::Act::roll, "other armor: roll");
+}
+
 int main()
 {
+    t_lr_variant();
     t_table();
     t_worn();
     t_respawn_keeps_look();
@@ -224,6 +285,7 @@ int main()
     t_wait();
     t_far();
     t_far_mesh_cache();
+    t_mask_fix();
     std::printf("test_nat_puplook: %d ok, %d failed\n", g_ok, g_fail);
     return g_fail ? 1 : 0;
 }

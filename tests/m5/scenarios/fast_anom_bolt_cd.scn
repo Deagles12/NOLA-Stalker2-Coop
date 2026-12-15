@@ -1,0 +1,78 @@
+role client
+flag anomsync 1
+flag anomr 6000
+flag anomcd 3
+flag anomdmgchk 1
+pawn 2000 2000 0
+obj ELEC BP_ElectroAnomaly_C Anomaly anom 1000 1000 0
+obj EXP BP_ExpulsionAnomaly_C Anomaly anom 4000 1000 0
+hits 14 0 0
+hits 26 0 0
+pgate 2 0
+time 1
+tick
+# #58: my own bolt goes through the Electro (stock Cooldown 3 s), I sprint in 1 s later: no damage by design
+time 1.5
+throwat 1 1500 600 1000 0 1400 1000 0
+tick
+pawn 850 1000 0
+time 2.5
+tick
+expect_new NOLA ANOM: entrei em 1;BP_ElectroAnomaly_C;1000,1000,0
+pawn 1150 1000 0
+time 2.8
+tick
+pawn 1600 1000 0
+time 3.1
+tick
+time 5.8
+tick
+expect_new NOLA ANOM no dmg (stock, recharging: my bolt set it off 1.0 s before, cooldown 3 s): BP_ElectroAnomaly_C;1000,1000,0 hits=0
+expect_new ) my bolt 1.0 s before
+expect_none NOLA ANOM NO DAMAGE
+# long after the bolt the cooldown is over: a zero-damage walk-in is still flagged NO DAMAGE
+time 20
+pawn 850 1000 0
+tick
+expect_new NOLA ANOM: entrei em 2;BP_ElectroAnomaly_C;1000,1000,0
+pawn 1150 1000 0
+time 20.3
+tick
+pawn 1600 1000 0
+time 20.6
+tick
+time 23.4
+tick
+expect_new NOLA ANOM NO DAMAGE: BP_ElectroAnomaly_C;1000,1000,0 hits=0
+expect_new ) my bolt 18.5 s before
+# the partner walked into the Expulsion (cooldown 4 s) on the other PC; I follow 1 s later
+time 40
+remote AN 7;BP_ExpulsionAnomaly_C;4000,1000,0
+tick
+expect_new ForceActivateOnce
+pawn 3850 1000 0
+time 41
+tick
+expect_new NOLA ANOM: entrei em 3;BP_ExpulsionAnomaly_C;4000,1000,0
+pawn 4100 1000 0
+time 41.3
+tick
+pawn 4600 1000 0
+time 41.6
+tick
+time 45.8
+tick
+expect_new NOLA ANOM no dmg (stock, recharging: the partner set it off 1.0 s before, cooldown 4 s): BP_ExpulsionAnomaly_C;4000,1000,0 hits=0
+expect_new ) my bolt never
+# real damage is still reported as damage
+time 60
+pawn 850 1000 0
+tick
+expect_new NOLA ANOM: entrei em 4;BP_ElectroAnomaly_C;1000,1000,0
+hits 14 1 94.3
+pawn 1150 1000 0
+time 60.3
+tick
+time 63.4
+tick
+expect_new NOLA ANOM dmg: BP_ElectroAnomaly_C;1000,1000,0 hits=1 dmg=94.3

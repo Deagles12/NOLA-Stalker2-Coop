@@ -41,9 +41,9 @@ namespace
             uint8_t* b = exe();
             int32_t idx = *reinterpret_cast<volatile int32_t*>(body + 0x50);
             int32_t ser = *reinterpret_cast<volatile int32_t*>(body + 0x54);
-            int32_t num = *reinterpret_cast<volatile int32_t*>(b + 0xa0d49a4);
+            int32_t num = *reinterpret_cast<volatile int32_t*>(b + 0xa0db9a4);
             if (!ser || idx < 0 || idx >= num) return 0;
-            uintptr_t chunks = *reinterpret_cast<volatile uintptr_t*>(b + 0xa0d4990);
+            uintptr_t chunks = *reinterpret_cast<volatile uintptr_t*>(b + 0xa0db990);
             if (!chunks) return 0;
             uintptr_t ch = *reinterpret_cast<volatile uintptr_t*>(chunks + (uintptr_t)((uint32_t)idx >> 16) * 8);
             if (!ch) return 0;

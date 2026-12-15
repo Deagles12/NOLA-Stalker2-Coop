@@ -9,6 +9,8 @@ scbutch	i	1
 scbutchkeep	f	4
 scdeposit	i	1
 sssreal	i	1
+sssrace	i	1
+sssracewin	f	10
 scfollow	i	0
 scinelog	i	0
 scinetest	i	0
@@ -48,6 +50,8 @@ sdevcmd	i	0
 sdmgin	i	1
 sdmgtest	i	0
 sdobjgen	i	1
+sdobjlater	i	1
+sdobjloot	i	1
 sdowncam	i	1
 sdownfx	i	1
 sdownhands	i	1
@@ -72,6 +76,12 @@ sqsceneclose	i	1
 stpbox	i	1
 sqsceneorph	i	1
 sdlgloop	i	1
+spupown	i	1
+spuplookredo	i	1
+spupmeshon	i	1
+scinehide	i	1
+sdlgsub	i	1
+sdlgsubr	f	3000
 swvstop	i	1
 swvown	i	1
 swvownh	f	0.6
@@ -160,6 +170,10 @@ snatsoftkin	i	0
 snatvendsync	i	31
 snatpidchk	i	1
 snatvendnpc	i	1
+snatvendanc	i	1
+snatfoe	i	31
+snatshield	i	1
+snatbrfx	i	7
 snatfeedall	i	1
 snatkinmax	f	400
 snatkring	i	1
@@ -473,6 +487,7 @@ savbonesforce	i	1
 scensusobj	i	1
 snatdeadpos	i	1
 snatdeadlive	i	1
+snatzfinal	i	1
 snatidxlive	i	1
 semmirror	i	1
 semalign	f	3
@@ -488,6 +503,7 @@ sreportkey	i	121
 swsneeds	i	1
 slsrad	i	1
 sclmark	i	1
+sclcollar	i	1
 sanommove	i	1
 sanommoven	i	6
 sarmband	i	1
@@ -542,3 +558,5 @@ suiboxright	i	1
 suiboxinset	f	0
 sqcopyend	i	1
 sqbridge	i	1
+spsyguard	i	1
+spsyguardsec	f	8

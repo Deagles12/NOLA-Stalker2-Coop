@@ -64,6 +64,12 @@ using namespace RC::Unreal;
 int s2n_moveto_native(uint32_t uid, double x, double y, double z, int gait, float succ, int prio, int flags, int wstate);
 int s2n_moveto_native_rot(uint32_t uid, double x, double y, double z, int gait, float succ, int prio, int flags, int wstate, double yaw);
 int s2n_goal_snap(uint32_t uid, char* out, int n);
+int s2n_obs_native(int op, uint32_t npc, bool notice, uint32_t* playerOut, std::string* why);
+int s2n_obs_rel(int op, uint32_t npc, uint32_t pid, int32_t* value, int* level);
+int s2n_obs_probe(uint32_t npc, uint32_t pid, char* out, int n);
+void s2n_obs_fresh(bool on);
+long s2n_obs_fresh_count();
+extern "C" uint64_t s2x_spawn_actor(const wchar_t* cls, double x, double y, double z, double pitch, double yaw, double roll);
 
 extern "C" bool s2x_nd_send_ok();
 extern "C" bool s2m_lock_vend_ui();
@@ -187,6 +193,11 @@ namespace
         int natkinauto = 1;
         int natsoftkin = 0;  // 1 = a vendor / soft copy is position-driven like the others while its host body moves (experiment, off)
         int natvendsync = 31; // client 1.6.1 bits: 16 = a vendor is let go to the local game only while a dialog / trade window is open; 1 = a vendor copy follows the host body (kin place / facing), 2 = host montages and weapon, 4 = seat hold (movement None while the host rests), 8 = the host vendor's sit (AnimBP sit flags, kSeat row); 0 = old soft vendor
+        int natvendanc = 1;  // client (#62): a vendor body the local game owns (soft vendor, or let go for a dialog) that its local AI walks 3 m off a still host vendor's spot is put back and held without movement until the host's vendor moves
+        int natfoe = 31;     // #74 (16 = keep the listed entry fresh: first seen = now on every refresh)
+        // #74: host marks rows kFoe (alive, in threat, focus on a player); client bits: 1 = the copy is registered in the local player's observer list (threat indicator + red compass), 2 = enemy relation copy<->local player while kFoe
+        int natbrfx = 7;     // #129: Burer telekinesis on a joiner (bits: 1 disarm, 2 knockdown/push, 4 thrown object hitting the puppet)
+        int natshield = 1;   // #129: host marks rows kShield while the NPC's TelekineticShield actor lives; client spawns / removes the same shield class on the copy
         int natvendnpc = 1;  // client 1.6.1 (#124): a vendor copy with no local body to adopt is spawned from the host row's NPC SID (full trader: talk + trade), not Nola_NpcCopy
         int natpidchk = 1;   // client 1.6.1: a local body is adopted by uid only if its prototype is the host row's (live 2026-12-09: uid 863 was Sidorovich on the host, Baleia on the guest)
         double natkinmax = 400;
@@ -241,6 +252,7 @@ namespace
         int natnavw = 1;
         int natwpnhid = 1;
         int natlooksec = 1;
+        int puplookredo = 1; // #99: redress a puppet whose saved look still misses parts after every settle try
         int natmutlook = 1;
         int natgenmk = 1;
         int natmidsc = 1;
@@ -277,6 +289,7 @@ namespace
         int natdeadall = 1;
         int natdeadpos = 1;
         int natdeadlive = 1;
+        int natzfinal = 1;
         int natlegs = 1;
         int natmbh = 1;
         int natqgsafe = 1;
@@ -676,7 +689,7 @@ namespace
     // the actor has no UFunction for it. The NPC SID (Sidorovic, kit_0) is read the way the crawler npcs list reads it (Anomaly-Scanner
     // NameOne, build 26123434): actor+0x650 -> +0x688 -> a handle in the game's SID string pool (the pool s2m_qbranch reads quest SIDs from).
     // The handle is local to each process, so the string is compared, never the handle.
-    const uint32_t kSidPool = 0xb10f588, kSidPoolNeg = 0xb12f618, kSidPage = 0x259c4bc;
+    const uint32_t kSidPool = 0xb1165f8, kSidPoolNeg = 0xb136688, kSidPage = 0x25a0a5c;
     auto sid_code_seh(const uint8_t* p, const uint8_t* want, size_t n) -> bool { __try { return std::memcmp(p, want, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
     auto npc_sid_raw(uintptr_t a, char* out, int n) -> int
     {
@@ -753,10 +766,43 @@ namespace
         __try { return *reinterpret_cast<uintptr_t*>(reinterpret_cast<uint8_t*>(a) + 0x650); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
     }
-    auto kill_gun(UObject* a) -> bool
+    // natzfinal (#68 #103 #104 #75): zombie fake death, build 26123434. The kill code FUN_140a27e92 only knocks a zombie down
+    // (IsZombie = entity+0x81 bit 7; Agent vf_372 -> OnZombieKnockDown_BP; it gets up after ZombieLayingIdleTime = 6 s) unless
+    // the kill reason (entity+0x89) is in the mask 0x8e20c of FUN_142f3462b = {2,3,9,13,14,15,19}. A bullet (DamageSource 2)
+    // gets reason 13 only when GetDamageBone(BoneHit) is the Head zone (jnt_head, GasmanBoneDamageMap), else 1 (FUN_1400d2755).
+    // A hit with such a reason on a knocked-down zombie (entity+0x88 == 1) clears the flag and runs the real death (FUN_140c4c814).
+    // So a head-bone bullet is a final death for a zombie and the same kill as before for anyone else.
+    auto zomb_of(UObject* a) -> bool { return a && c_bool(a, STR("IsZombie"), false); }
+    // natzfinal: a knocked-down host zombie (fake death) counts as a live row, see s2nmc::zkd_host
+    auto host_live(UObject* o, bool& kd) -> bool
+    {
+        bool al = alive_of(o);
+        kd = !al && C.natzfinal && zomb_of(o);
+        return s2nmc::host_live(C.natzfinal != 0, al, kd);
+    }
+    auto host_live(UObject* o) -> bool { bool kd; return host_live(o, kd); }
+    int g_bdBone = -2;
+    auto brief_bone(Call& c, uint8_t* d, const wchar_t* bone) -> bool
+    {
+        if (g_bdBone == -2)
+        {
+            g_bdBone = -1;
+            auto* sp = CastField<FStructProperty>(c.P(STR("BriefDamageData")));
+            FProperty* bp = sp && sp->GetStruct() ? sp->GetStruct()->FindProperty(FName(STR("BoneHit"))) : nullptr;
+            if (bp && bp->GetSize() == 8 && bp->GetOffset_Internal() >= 0 && bp->GetOffset_Internal() + 8 <= sp->GetSize()) g_bdBone = bp->GetOffset_Internal();
+            logl(std::string("NOLA natzfinal: BriefDamageData.BoneHit ") + (g_bdBone >= 0 ? "offset " + std::to_string(g_bdBone) : std::string("NOT FOUND (zombie head shots off)")));
+        }
+        if (g_bdBone < 0 || !d) return false;
+        FName f(bone, FNAME_Add);
+        std::memcpy(d + g_bdBone, &f, std::min<size_t>(sizeof f, 8));
+        return true;
+    }
+    // knock: a body-bone shot, so a zombie copy is only knocked down like its host zombie (natzfinal knockdown sync)
+    auto kill_gun(UObject* a, bool* head = nullptr, bool knock = false) -> bool
     {
         if (!C.natdeathfx || !a) return false;
         float hp = c_float(a, STR("GetHP"), 0.f);
+        bool z = C.natzfinal && !knock && zomb_of(a);
         Call c(a, STR("ReceiveDamageStruct"));
         uint8_t* d = c.at(STR("BriefDamageData"), 0);
         if (!d) return false;
@@ -764,19 +810,29 @@ namespace
         *reinterpret_cast<uint32_t*>(d + 0x14) = 0xFFFFFFFEu;
         d[0x20] = 6;
         d[0x21] = 2;
+        bool hd = z && brief_bone(c, d, STR("jnt_head"));
+        // ReceiveDamageStruct drops BoneHit (FUN_146c4e86e): only the source decides; Knife (11) = kill reason 14, final for a zombie
+        if (z) d[0x21] = 11;
+        if (head) *head = hd;
         uintptr_t ke = kill_ent_seh(a);
         if (!ke) return false;
         KillBypass kb(ke);
         return c.run();
     }
+    long g_zfCopy = 0;
     auto kill_copy(WRef& r, UObject* a, int32_t uid, bool retry = false) -> bool
     {
-        bool shot = !retry && kill_gun(a);
-        char kb[128];
+        // natzfinal: a zombie copy that got up again (knocked down by an older kill) gets the head shot again before XKillNpcByUID
+        bool zr = retry && C.natzfinal && zomb_of(a);
+        bool head = false;
+        bool shot = (!retry || zr) && kill_gun(a, &head);
+        char kb[160];
         if (shot)
         {
             ++g_killGun;
-            snprintf(kb, sizeof kb, "NOLA natdeathfx kill uid=%u via=gun alive_after=%d hp_after=%.1f", (unsigned)uid, alive_of(a) ? 1 : 0, c_float(a, STR("GetHP"), -1.f));
+            if (retry) ++g_killFall;
+            if (head) ++g_zfCopy;
+            snprintf(kb, sizeof kb, "NOLA natdeathfx kill uid=%u via=%s alive_after=%d hp_after=%.1f zumbi_cabeca=%d", (unsigned)uid, retry ? "gun_retry" : "gun", alive_of(a) ? 1 : 0, c_float(a, STR("GetHP"), -1.f), head ? 1 : 0);
             logl(kb);
             return true;
         }
@@ -1060,7 +1116,7 @@ namespace
     auto rd_d_seh(const uint8_t* p) -> double { __try { return *reinterpret_cast<const double*>(p); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0.0; } }
     auto wr_f_seh(uint8_t* p, float v) -> bool { __try { *reinterpret_cast<float*>(p) = v; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
     auto wr_u8_seh(uint8_t* p, int v) -> bool { __try { *p = (uint8_t)v; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
-    constexpr uintptr_t kCoverVtRva = 0x8e76b60;
+    constexpr uintptr_t kCoverVtRva = 0x8e7b0a0;
     int g_covSent = 0, g_covW = 0, g_covClr = 0, g_covBad = 0;
     auto cov_hex(uint8_t* S, int uid, char* vb, size_t n) -> int
     {
@@ -1261,6 +1317,7 @@ namespace
         return sd && s2nmc::host_seated(rd_u8_seh(sd + s2nmc::kSdSit) > 0, rd_u8_seh(sd + s2nmc::kSdCtx) > 0);
     }
     int g_vnSpawn = 0; // natvendnpc: vendor copies spawned from the host row's NPC SID (#124)
+    int g_zsSpawn = 0; // natzfinal: zombie copies spawned from GeneralZombie_<faction>_Stormtrooper
     int g_hSeat = 0;  // natvendsync 8: host vendor rows sent with kSeat (the vendor's AnimBP sits in a contextual action)
     auto mont_pos(UObject* ai, UObject* m) -> float { Call c(ai, STR("Montage_GetPosition")); c.ob(STR("Montage"), m); return c.run() ? c.rf() : -1.f; }
     auto mont_playing(UObject* ai, UObject* m) -> bool { Call c(ai, STR("Montage_IsPlaying")); c.ob(STR("Montage"), m); return c.run() && c.rb(); }
@@ -2271,7 +2328,7 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) { s2n_pf::fix(pf0); return false; }
     }
     auto gen_on() -> bool { return C.natgen && g_genDet && g_genTramp; }
-    auto gen_apply(UObject* a, const std::string& g) -> int
+    auto gen_apply(UObject* a, const std::string& g, bool force = false) -> int
     {
         if (!gen_on() || !a || g.empty()) return -1;
         uintptr_t gen = gen_of(a);
@@ -2305,7 +2362,7 @@ namespace
             ok ? ++g_genOk : ++g_genFail;
             return ok;
         };
-        return s2nlook::gen_apply_plan(g, gen_picks(gen, nullptr), drop, redress);
+        return s2nlook::gen_apply_plan(g, gen_picks(gen, nullptr), drop, redress, force);
     }
     auto gen_same(UObject* a, const std::string& g) -> bool
     {
@@ -2443,7 +2500,7 @@ namespace
         std::string sid;
         s2npl::Settle st;
         bool done = false;
-        int tries = 0, redo = 0;
+        int tries = 0, redo = 0, fix = 0;
     };
     std::map<int, PupSt> g_pupLook;
     int g_plRoll = 0, g_plApply = 0, g_plCapture = 0, g_plParts = 0, g_plFail = 0;
@@ -2462,7 +2519,7 @@ namespace
         ++g_genRe;
         std::string now;
         gen_picks(gen_of(a), &now);
-        bool ok = ran && now == sid;
+        bool ok = ran && s2npl::sid_same(now, sid);
         ok ? ++g_genOk : ++g_genFail;
         return ok;
     }
@@ -2504,12 +2561,12 @@ namespace
         std::string curPicks = gen ? gen_picks(gen, &curSid) : std::string();
         if (curPicks.empty() || curSid.empty() || curSid == "-") return -1;
         PupSt& P = g_pupLook[pid];
-        if (P.body.get() != a) { P.body.set(a); P.done = false; P.tries = 0; P.redo = 0; P.st = s2npl::Settle{}; }
+        if (P.body.get() != a) { P.body.set(a); P.done = false; P.tries = 0; P.redo = 0; P.fix = 0; P.st = s2npl::Settle{}; }
         std::string want = s2npl::armor_gen(armor);
         std::string key = !want.empty() ? want : (!P.sid.empty() ? P.sid : curSid);
         auto it = P.saved.find(key);
         s2npl::Step st = s2npl::plan(true, curSid, curPicks, key, it == P.saved.end() ? std::string() : it->second.gen);
-        if (P.sid != key) { P.sid = key; P.done = false; P.tries = 0; P.redo = 0; P.st = s2npl::Settle{}; }
+        if (P.sid != key) { P.sid = key; P.done = false; P.tries = 0; P.redo = 0; P.fix = 0; P.st = s2npl::Settle{}; }
         if (st.act == s2npl::Act::roll || st.act == s2npl::Act::apply)
         {
             if (!s2npl::redo_ok(P.redo))
@@ -2560,6 +2617,19 @@ namespace
         int set = pup_parts_apply(a, S.parts, miss);
         ++P.tries;
         if (s2npl::retry(miss, P.tries)) return 6;
+        if (s2npl::look_redo(C.puplookredo != 0, miss, P.tries, P.fix))
+        {
+            // #99: parts of the saved look never showed up on this body (a mask without the face under it): the game
+            // dresses the body again with the same picks, the parts are then matched again from the first try
+            ++P.fix;
+            int r = gen_apply(a, S.gen, true);
+            r >= 0 ? ++g_plApply : ++g_plFail;
+            int tries = P.tries;
+            P.tries = 0;
+            info = "saved look still misses " + std::to_string(miss) + " part(s) after " + std::to_string(tries) + " tries (set=" + std::to_string(set) +
+                   "): body dressed again with " + S.gen + " (puplookredo " + std::to_string(P.fix) + " of " + std::to_string(s2npl::kFixMax) + ") ok=" + (r >= 0 ? "true" : "false");
+            return r >= 0 ? 2 : -2;
+        }
         P.done = true;
         ++g_plParts;
         info = "saved materials and colours put on the body: set=" + std::to_string(set) + " missing=" + std::to_string(miss) + " tries=" + std::to_string(P.tries);
@@ -2739,6 +2809,9 @@ namespace
         bool vend = false, fixed = false, hid = false;
         std::string nsid;     // natpidchk: NPC SID (Sidorovic, kit_0), sent as the row's N field
         double vdAt = -100;   // natvendsync: last host diagnostic line for a vendor row
+        int brW = -1;         // natshield diag (#129): weapon in the hands of the player / puppet this Burer focuses (-1 = not watched)
+        UObject* brTgt = nullptr;
+        int brIs = -1;        // natbrfx: this host NPC is a Burer (-1 = not checked yet)
         struct HMon { UObject* m = nullptr; int seq = 0; float pos = 0, len = 1.f; std::string path; double at = -100; float rate = 1.f; std::string nx; UObject* om = nullptr; float opos = 0; std::string opath; float orate = 1.f; std::string onx; } mon[2];
         int hitN = 0, hitPart = -1; float hitDir = 0, hitV = 0;
         float hitCalc = 0, hitD1 = 0, hitD2 = 0, hitAd = 0; int hitAnim = 0, hitQ = 0, hitSlot = 1, hitInit = 0; double hitAt = -100;
@@ -2749,6 +2822,7 @@ namespace
         float og0 = -1; int ov0 = -1; WRef ovMesh;
         LegSt lg;
         double prAt = -100; int prN = 0;
+        double zfAt = -100; bool zfRev = false, kd = false;  // natzfinal: last revival check, revival logged, zombie knocked down (kZKd row bit)
     };
     struct HostSt
     {
@@ -2800,7 +2874,7 @@ namespace
         {
             H.rSrcLog = H.rSrc; H.rLog = H.nr;
             char b[300];
-            if (H.rSrc == 1) snprintf(b, sizeof b, "NOLA natrhost (host): raio da lista = %.0f cm = raio online do A-Life %.0f cm (exe+0xb10e258) x fator do teste offline %.3f (exe+0x9ede734), centros = host + clientes", H.nr, H.rR, H.rK);
+            if (H.rSrc == 1) snprintf(b, sizeof b, "NOLA natrhost (host): raio da lista = %.0f cm = raio online do A-Life %.0f cm (exe+0xb1152c8) x fator do teste offline %.3f (exe+0x9ee5734), centros = host + clientes", H.nr, H.rR, H.rK);
             else snprintf(b, sizeof b, "NOLA natrhost (host): raio da lista = natr %.0f cm (%s), centros = clientes", H.nr, H.rSrc == 0 ? "natrhost=0" : "leitura do raio do A-Life falhou");
             logl(b);
         }
@@ -2941,7 +3015,7 @@ namespace
             if (!loc_of(o, x, y, z) || pooled(x, y)) continue;
             double d2 = s2nmc::near2(vc, x, y);
             if (d2 > (Rh + C.natvendr) * (Rh + C.natvendr)) { H.fd.seen(reinterpret_cast<uintptr_t>(o), false, now); continue; }
-            bool alN = alive_of(o);
+            bool alN = host_live(o);
             H.fd.seen(reinterpret_cast<uintptr_t>(o), alN && d2 <= Rh2, now);
             if (C.natvend && alN) liveNear.push_back({o, x, y});
             if (d2 <= (H.sel.count(o) ? Rh2 : R2)) nearL.push_back({o, d2});
@@ -2954,7 +3028,7 @@ namespace
             const double P2 = C.natparkr * C.natparkr;
             for (UObject* o : all)
             {
-                if (!o || o == me || o == pup || o == tgt || !alive_of(o)) continue;
+                if (!o || o == me || o == pup || o == tgt || !host_live(o)) continue;
                 double x, y, z;
                 if (!loc_of(o, x, y, z) || pooled(x, y)) continue;
                 double dc = (x - rx) * (x - rx) + (y - ry) * (y - ry);
@@ -2978,7 +3052,7 @@ namespace
             int ci = cls_of(o);
             float mh = c_float(o, STR("GetMaxHP"), 0.f);
             if (mh <= 0 || (mh >= cls_cut(ci) && !isV)) continue;
-            bool al = alive_of(o);
+            bool al = host_live(o);
             auto it = H.sel.find(o);
             bool listed = it != H.sel.end() && it->second.r.get();
             bool fdr = C.natfd && listed && it->second.fd;
@@ -3037,7 +3111,7 @@ namespace
             double d2 = s2nmc::near2(csA, x, y);
             bool parkTest = C.natpark != 0;
             if (d2 > VR2 && !parkTest) { H.fd.seen(reinterpret_cast<uintptr_t>(o), false, now); continue; }
-            bool al = alive_of(o);
+            bool al = host_live(o);
             H.fd.seen(reinterpret_cast<uintptr_t>(o), al && d2 <= Rh2, now);
             if (parkTest && al)
             {
@@ -3072,7 +3146,7 @@ namespace
             int ci = cls_of(o);
             float mh = c_float(o, STR("GetMaxHP"), 0.f);
             if (mh <= 0 || (mh >= cls_cut(ci) && !isV)) { why[o] = mh <= 0 ? "maxhp<=0" : "maxhp_cut"; continue; }
-            bool al = alive_of(o);
+            bool al = host_live(o);
             auto it = H.sel.find(o);
             bool listed = it != H.sel.end() && it->second.r.get();
             bool fdr = C.natfd && listed && it->second.fd;
@@ -3191,12 +3265,14 @@ namespace
 
     const char* g_bState = "nao instalado";
     uint8_t* g_bE87 = nullptr; uint8_t* g_bTime = nullptr;
-    int g_bhShots = 0, g_bhSel = 0, g_bhOff = 0, g_bhRead = 0, g_bhSent = 0;
+    int g_bhShots = 0, g_bhSel = 0, g_bhOff = 0, g_bhRead = 0, g_bhSent = 0, g_bhDead = 0, g_bDeadCopy = 0;
     int g_bRx = 0, g_bNew = 0, g_bLost = 0, g_bNoEnt = 0, g_bFire = 0, g_bNoCopy = 0, g_bNoComp = 0, g_bStale = 0, g_bExc = 0, g_bOffT = 0;
     volatile LONG g_bProj = 0, g_bImp = 0, g_bBlk = 0, g_bPt = 0;
     double g_bAgeSum = 0, g_bAgeMax = 0, g_bUs = 0, g_bUsMax = 0; int g_bFr = 0;
     auto host_bullets(HSel& s, int64_t wnow, std::string& bb) -> void;
     auto dmg_host_str(int64_t wnow, int view = 0) -> std::string;
+    auto bx_host_str(int64_t wnow, int view) -> std::string;
+    auto bx_burer_note(UObject* o) -> void;
     auto dmg_update(UObject* tgt, UObject* pup) -> void;
     auto dmg_update_views(UObject* const* tgts, UObject* const* pups, int count) -> void;
     auto dmg_clear_views(const bool* active) -> void;
@@ -3292,9 +3368,86 @@ namespace
         }
         return (int)out.size();
     }
+    // natzfinal host: a knocked-down zombie is a live row with the kZKd bit (see s2nmc::zkd_host); only a final death latches the
+    // row dead. A dead row whose NPC is alive again (Controller raise, a knockdown missed) is logged once; its copies stay dead.
+    long g_zkdN = 0, g_zfRev = 0;
+    auto zomb_host(HSel& s, UObject* o, double now) -> void
+    {
+        if (!s2nmc::zf_check(C.natzfinal != 0, s.mut, now - s.deadAt, now - s.zfAt)) return;
+        s.zfAt = now;
+        if (s.zfRev || !alive_of(o)) return;
+        s.zfRev = true;
+        ++g_zfRev;
+        char b[300];
+        snprintf(b, sizeof b, "NOLA natzfinal host: uid=%d (_%s) is ALIVE again %.1f s after its death was sent (zumbi=%d): the client copies stay dead #%ld",
+                 s.uid, s.nm.c_str(), now - s.deadAt, zomb_of(o) ? 1 : 0, g_zfRev);
+        logl(b);
+    }
     int g_visHostN = 0, g_visN = 0;
+    // natfoe (#74): is the host NPC's focused enemy a player (the host player, a joiner's puppet or its remote target)?
+    auto foe_focus(UObject* f, UObject* me, const std::vector<HPl>* pl, UObject* pup, UObject* tgt) -> bool
+    {
+        if (!f) return false;
+        if (f == me) return true;
+        if (!pl) return f == pup || f == tgt;
+        for (const HPl& p : *pl) if (f == p.pup || f == p.tgt) return true;
+        return false;
+    }
+    // natshield (#129): owners of the live TelekineticShield actors on the host (Burer, blind dog, Korshunov, Granit), rescanned twice a
+    // second; a row whose NPC owns one carries kShield.
+    std::unordered_set<UObject*> g_shOwn;
+    double g_shScan = -100;
+    int g_shHostOn = 0, g_shHostLog = 0;
+    auto shield_scan(double now) -> void
+    {
+        if (!C.natshield || now - g_shScan < 0.5) return;
+        g_shScan = now;
+        std::unordered_set<UObject*> was;
+        was.swap(g_shOwn);
+        std::vector<UObject*> all;
+        UObjectGlobals::FindAllOf(STR("TelekineticShield"), all);
+        for (UObject* o : all)
+        {
+            if (!o || prop_bool(o, STR("bHidden"), false)) continue;
+            if (UObject* ow = c_obj(o, STR("GetOwnerActor")))
+            {
+                g_shOwn.insert(ow);
+                if (!was.count(ow) && g_shHostLog < 200)
+                {
+                    ++g_shHostLog; ++g_shHostOn;
+                    logl("NOLA natshield host: escudo " + w2u(o->GetClassPrivate()->GetName()) + " ligado em " + w2u(ow->GetName()) + " (linha com kShield para os clientes)");
+                }
+            }
+        }
+        for (UObject* ow : was)
+            if (!g_shOwn.count(ow) && g_shHostLog < 200) { ++g_shHostLog; logl("NOLA natshield host: escudo desligado (dono " + std::to_string(reinterpret_cast<uintptr_t>(ow)) + ")"); }
+    }
+
+    // natshield diag (#129): Burer disarm / throw / push are not synced yet. While a host Burer focuses a player (the host player or a
+    // joiner's puppet / remote target) every change of that target's in-hands weapon is logged, so the next report shows whether the
+    // host's disarm lands on the puppet (and when) before a sync is designed.
+    int g_brLog = 0;
+    auto burer_diag(HSel& s, UObject* o, UObject* f, UObject* me) -> void
+    {
+        if (s.brIs < 0) s.brIs = w2u(o->GetClassPrivate()->GetName()).find("Burer") != std::string::npos ? 1 : 0;
+        if (s.brIs == 1 && C.natbrfx) bx_burer_note(o);
+        if (!f) { s.brTgt = nullptr; s.brW = -1; return; }
+        if (g_brLog >= 300) return;
+        std::string cn = w2u(o->GetClassPrivate()->GetName());
+        if (cn.find("Burer") == std::string::npos) return;
+        UObject* w = c_obj(f, STR("GetWeaponInHandsMeshComponent"));
+        int hw = w && c_obj(w, STR("GetSkeletalMeshAsset")) ? 1 : 0;
+        if (f != s.brTgt) { s.brTgt = f; s.brW = hw; return; }
+        if (hw == s.brW) return;
+        ++g_brLog;
+        logl("NOLA natshield diag: burer uid=" + std::to_string(s.uid) + " (_" + s.nm + ") foca " + (f == me ? std::string("o jogador do host") : w2u(f->GetName())) +
+             ": arma na mao do alvo " + (s.brW ? "1 -> 0 (desarme?)" : "0 -> 1"));
+        s.brW = hw;
+    }
+
     auto host_chunk(HSel& s, double now, UObject* me, const std::vector<HPl>* pl, UObject* pup, UObject* tgt, s2nmc::Chunk& c) -> void
     {
+        shield_scan(now);
         c.uid = s.uid; c.fixed = s.fixed && !C.natfixlook; c.look = &s.look;
         std::string& mm = c.mm;
         std::string& bb = c.bb;
@@ -3310,9 +3463,18 @@ namespace
             if (s.pt >= 0 && now - s.pt >= 0.03 && now - s.pt <= 1.0 && vx * vx + vy * vy < 25)
             { vx = (x - s.px) / (now - s.pt); vy = (y - s.py) / (now - s.pt); }
             s.px = x; s.py = y; s.pt = now;
-            bool al = !s.dead && alive_of(o);
+            bool kd = false;
+            bool al = !s.dead && host_live(o, kd);
             if (!al && !s.dead) { s.dead = true; s.deadAt = now; death_note(s.uid, s.nm, s.mut); }
-            uint32_t fl = 0;
+            if (s.dead) { kd = false; zomb_host(s, o, now); }
+            if (kd != s.kd)
+            {
+                s.kd = kd;
+                if (kd) ++g_zkdN;
+                if (C.natlog)
+                    logl("NOLA natzkd host: zombie uid=" + std::to_string(s.uid) + " (_" + s.nm + ") " + (kd ? "knocked down (fake death, not a death): row stays alive with the knockdown bit" : "is up again: knockdown bit cleared"));
+            }
+            uint32_t fl = kd ? s2nmc::kZKd : 0;
             bool hd = prop_bool(o, STR("bHidden"), false);
             if (hd) fl |= kHostHid;
             if (hd != s.hid)
@@ -3326,6 +3488,10 @@ namespace
             if (al && s.mut)
             {
                 fl |= 1;
+                UObject* mf = C.natfoe || C.natshield || C.natbrfx ? focus_of(o) : nullptr;
+                bool mfp = foe_focus(mf, me, pl, pup, tgt);
+                if (C.natfoe && s2nmc::foe_host(true, c_bool(o, STR("IsInThreat"), false), mfp)) fl |= s2nmc::kFoe;
+                if (C.natshield || C.natbrfx) burer_diag(s, o, mfp ? mf : nullptr, me);
                 if (std::sqrt(vx * vx + vy * vy) > C.natrun) fl |= 128;
                 if (C.natgait)
                 {
@@ -3340,8 +3506,10 @@ namespace
                 if (c_bool(o, STR("IsCrouching"), false)) fl |= 2;
                 if (c_bool(o, STR("IsAiming"), false)) fl |= 4;
                 if (c_bool(o, STR("IsShooting"), false)) fl |= 8;
-                if (c_bool(o, STR("IsInThreat"), false)) fl |= 16;
+                bool thr = c_bool(o, STR("IsInThreat"), false);
+                if (thr) fl |= 16;
                 foc = focus_of(o);
+                if (C.natfoe && s2nmc::foe_host(true, thr, foe_focus(foc, me, pl, pup, tgt))) fl |= s2nmc::kFoe;
                 if (UObject* f = foc)
                 {
                     if (f == me) fl |= 32;
@@ -3386,6 +3554,7 @@ namespace
             }
             s.fixed = C.natfixed && (s.vend || s.look.find("^_uni/") != std::string::npos);
             if (s.vend) { fl |= 512; ++H.nVend; }
+            if (al && C.natshield && g_shOwn.count(o)) fl |= s2nmc::kShield;
             if (s.vend && C.natvendsync && now - s.vdAt >= 10)
             {
                 s.vdAt = now;
@@ -3584,7 +3753,7 @@ namespace
             ls.push_back(it != H.sel.end() ? &it->second.lookSent : &g_lsNone);
         }
         host_uid_fix(ch);
-        std::string nd = dmg_host_str(wall_ms(), 0);
+        std::string nd = dmg_host_str(wall_ms(), 0) + bx_host_str(wall_ms(), 0);
         std::string nu;
         if (H.nuDue) { H.nuDue = false; nu = "u" + H.nu; ++H.nuSent; }
         s2nmc::ViewSt vs{H.rr, H.lookRR, H.mrr};
@@ -3629,7 +3798,7 @@ namespace
             }
             std::string nu;
             if (H.nuDueV[v]) { H.nuDueV[v] = false; nu = "u" + H.nuV[v]; ++H.nuSent; }
-            std::string nd = dmg_host_str(wnow, v);
+            std::string nd = dmg_host_str(wnow, v) + bx_host_str(wnow, v);
             s2nmc::Out st;
             H.outV[v] = s2nmc::assemble(tms, ord, ls, H.vs[v], host_lookcfg(), now, nu, nd, st, host_hdr());
             H.sent += st.n; H.looks += st.looks; H.mBytes += st.mBytes; H.mRe += st.mRe;
@@ -3700,10 +3869,10 @@ namespace
         g_agTried = true;
         auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
         uint8_t* sA = base + 0xaeea43; uint8_t* sB = base + 0xaeec03; uint8_t* sC = base + 0xaeece9;
-        static const uint8_t kA[] = {0x3B, 0x05, 0xF7, 0xB6, 0x3E, 0x09, 0x0F, 0x84, 0x6F, 0x05, 0x00, 0x00, 0x31, 0xC0};
-        static const uint8_t kB[] = {0x44, 0x8B, 0x25, 0x36, 0xB5, 0x3E, 0x09, 0x66, 0x45, 0x0F, 0x57, 0xFF, 0x44, 0x39, 0xE7, 0x74, 0x05, 0x66, 0x45, 0x0F, 0x28, 0xF8,
+        static const uint8_t kA[] = {0x3B, 0x05, 0xF7, 0x26, 0x3F, 0x09, 0x0F, 0x84, 0x6F, 0x05, 0x00, 0x00, 0x31, 0xC0};
+        static const uint8_t kB[] = {0x44, 0x8B, 0x25, 0x36, 0x25, 0x3F, 0x09, 0x66, 0x45, 0x0F, 0x57, 0xFF, 0x44, 0x39, 0xE7, 0x74, 0x05, 0x66, 0x45, 0x0F, 0x28, 0xF8,
                                      0xE8, 0x24, 0x09, 0x00, 0x00};
-        static const uint8_t kC[] = {0x31, 0xC0, 0x44, 0x39, 0xE7, 0x0F, 0x94, 0xC0, 0x31, 0xD2, 0x3B, 0x0D, 0x47, 0xB4, 0x3E, 0x09, 0x0F, 0x94, 0xC2,
+        static const uint8_t kC[] = {0x31, 0xC0, 0x44, 0x39, 0xE7, 0x0F, 0x94, 0xC0, 0x31, 0xD2, 0x3B, 0x0D, 0x47, 0x24, 0x3F, 0x09, 0x0F, 0x94, 0xC2,
                                      0x0F, 0x57, 0xC9, 0xF3, 0x0F, 0x5A, 0x4C, 0x95, 0x58};
         if (!ag_eq(sA, kA, sizeof kA) || !ag_eq(sB, kB, sizeof kB) || !ag_eq(sC, kC, sizeof kC)) { g_agState = "bytes diferentes (exe novo?)"; C.aggrop = 0; return; }
         uint8_t* st = ag_near_alloc(base, 0x1000);
@@ -3753,7 +3922,7 @@ namespace
     auto ag_update(UObject* const* tgts, int n) -> void
     {
         if (!g_agD) return;
-        uint32_t pl = *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + 0x9eda140);
+        uint32_t pl = *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + 0x9ee1140);
         uint32_t ids[kAgTids];
         int k = 0;
         for (int i = 0; i < n && k < kAgTids; ++i)
@@ -3877,9 +4046,9 @@ namespace
                          H.nall, (int)H.order.size(), H.sent / (double)std::max(1, H.snaps), H.looks, H.bytes / (double)std::max(1, H.snaps), H.snaps,
                          H.ms / std::max(1, H.snaps), H.msmax, g_noFn, g_peFail, H.nFixed, H.nRand, H.nVend, H.vendRows, C.natvend,
                          C.natcb, H.combat, H.monts, H.montDyn, H.hits, H.mBytes / (double)std::max(1, H.snaps), C.natmre, H.mRe);
-                char bb6[200];
-                snprintf(bb6, sizeof bb6, " | b196 natbullet=%d (%s) tiros_jogo=%d lista=%d entradas=%d falha_leitura=%d fora_thread=%d",
-                         C.natbullet, g_bState, g_bhShots, g_bhSel, g_bhSent, g_bhRead, g_bhOff);
+                char bb6[360];
+                snprintf(bb6, sizeof bb6, " | b196 natbullet=%d (%s) tiros_jogo=%d lista=%d entradas=%d falha_leitura=%d fora_thread=%d linha_morta=%d | natzfinal=%d zumbis_caidos=%ld vivos_de_novo=%ld",
+                         C.natbullet, g_bState, g_bhShots, g_bhSel, g_bhSent, g_bhRead, g_bhOff, g_bhDead, C.natzfinal, g_zkdN, g_zfRev);
                 char bm[200];
                 snprintf(bm, sizeof bm, " | m1 natmut=%d classes=%d mutantes_lista=%d mutantes_enviados=%d offanim=%d offvb=%d anim_ligada=%d devolvida=%d natpark=%d uids_park=%d listas_park=%d",
                          C.natmut, (int)g_cls.size(), H.nMut, H.nMutSent, C.offanim, C.offvb, H.offOn, H.offBack, C.natpark, H.nNu, H.nuSent);
@@ -3923,7 +4092,7 @@ namespace
             g_lgHost.clear(); g_lgHostM.clear(); g_lgOffH = 0; g_lgNoSock = 0; g_lgUs = g_lgUsMax = 0; g_lgCalls = 0;
             g_hmMon = g_hmSent = g_hmDyn = g_hmCur = g_hmRe = 0; std::fill(std::begin(g_hmInv), std::end(g_hmInv), 0);
             H.combat = H.monts = H.montDyn = H.hits = H.mRe = 0; H.mBytes = 0;
-            g_bhShots = g_bhSel = g_bhSent = g_bhRead = g_bhOff = 0;
+            g_bhShots = g_bhSel = g_bhSent = g_bhRead = g_bhOff = g_bhDead = 0;
             g_wpReread = 0; g_covSent = 0; g_genSent = 0;
             H.mcSnaps = 0; H.nPlMax = 0;
             for (int v = 0; v < s2nmc::kViews; ++v) { H.mcN[v] = 0; H.mcBytes[v] = 0; H.mcMax[v] = 0; }
@@ -3985,6 +4154,7 @@ namespace
         UObject* relMe = nullptr; UObject* relPup = nullptr; UObject* relTgt = nullptr;
         uint32_t relGen = 0;
         int killTry = 0;
+        bool zkd = false; int zkN = 0; double zkdAt = -100, zkUpAt = -100;  // natzfinal: copy knocked down like its host zombie
         s2nmc::DeadMutantAudio deathAudio;
         s2nmc::CorpseRestore corpseRestore;
         bool fellLog = false;
@@ -4032,6 +4202,17 @@ namespace
         int vMm0 = -1, vCm0 = 0;  // natvendsync 4: movement mode the seat hold replaced (-1 = no hold)
         bool vSit = false;        // natvendsync 8: the mod wrote the host's sit flags on this copy's AnimBP
         int vNsTry = 0;           // natvendnpc: created-copy spawns tried with the host row's NPC SID
+        int zsTry = 0;            // natzfinal: created-copy spawns tried with the zombie spawn SID of the host row
+        bool vAnc = false;        // natvendanc (#62): the local AI's vendor body is anchored at the still host spot (movement None)
+        double vAncAt = -100;     // natvendanc: last anchor snap
+        bool foeOn = false;       // natfoe (#74): the copy is in the local player's observer list
+        double foeAt = -100, foeSeen = -100;  // natfoe: last observer refresh / last host row with kFoe
+        int foeRel = 0;           // natfoe: relation last written between the copy and the local player
+        int foeRelOld = 0;        // natfoe: the pair's relation read before the first enemy write (restored when kFoe ends)
+        bool foeProbed = false;   // natfoe bit 4: hostility probe already logged for this listing
+        bool foeForced = false;   // natfoe bit 8: first forced HUD hostility already logged for this listing
+        WRef shAct;               // natshield (#129): the shield actor spawned on this copy
+        double shSeen = -100, shTry = -100;  // natshield: last host row with kShield / last spawn try
         double vSeatAt = -100;    // natvendsync 8: last time the host row carried kSeat (clear grace)
         double vChkAt = -100, vDiagAt = -100;  // natvendsync: last interaction keep-alive check / 10 s diagnostic line
         WRef vIc[4]; int vIcN = 0;  // natvendsync: interaction components that were active when the vendor was adopted
@@ -4684,7 +4865,8 @@ namespace
             {
                 ++g_bhShots;
                 auto it = H.sel.find(reinterpret_cast<UObject*>(self));
-                if (it != H.sel.end() && it->second.r.get() == reinterpret_cast<UObject*>(self))
+                if (it != H.sel.end() && it->second.r.get() == reinterpret_cast<UObject*>(self) && !s2nmc::dead_row_shot(C.natzfinal != 0, it->second.dead || it->second.kd)) ++g_bhDead;
+                else if (it != H.sel.end() && it->second.r.get() == reinterpret_cast<UObject*>(self))
                 {
                     HSel& hs = it->second;
                     HSel::HShot sh;
@@ -4832,6 +5014,7 @@ namespace
                 double at = b.t + C.natbdel - 0.1 + std::max(g_plA > 0 ? g_plA : 0.0, C.natkind / 1000.0);
                 if (now < at) break;
                 if (!C.natbullet || now - at > 1.0) { ++g_bStale; continue; }
+                if (!s2nmc::dead_copy_shot(C.natzfinal != 0, e.st == DEAD || e.zkd, b.t, e.st == DEAD ? e.killAt : e.zkdAt)) { ++g_bDeadCopy; continue; }
                 bullet_fire(e, b, now);
             }
             if (i) e.bq.erase(e.bq.begin(), e.bq.begin() + i);
@@ -4891,7 +5074,7 @@ namespace
         bool h = pt && bul_hook(base + 0x7613b2, kH, sizeof kH, (void*)&bh_detour, g_bhTramp, g_bhDet);
         bool i = h && bul_hook(base + 0xb375f0, kI, sizeof kI, (void*)&bi_detour, g_biTramp, g_biDet);
         bool sp = i && bul_hook(base + 0xe6d378, kS, sizeof kS, (void*)&bs_detour, g_bsTramp, g_bsDet);
-        if (sp) { g_bE87 = e87; g_bTime = base + 0xa2c85a8; g_bState = "on"; }
+        if (sp) { g_bE87 = e87; g_bTime = base + 0xa2cf618; g_bState = "on"; }
         else
         {
             if (g_bsDet) { g_bsDet->unHook(); } if (g_biDet) { g_biDet->unHook(); } if (g_bhDet) { g_bhDet->unHook(); }
@@ -5015,7 +5198,7 @@ namespace
     {
         static const uint8_t kGs[] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0xB3, 0x01, 0x80, 0xB9, 0x18, 0x02, 0x00, 0x00, 0x01, 0x77, 0x0C,
                                       0x48, 0x89, 0xCE, 0x80, 0xB9, 0xA8, 0x00, 0x00, 0x00, 0x01};
-        uint8_t* gs = base + 0x239895c;
+        uint8_t* gs = base + 0x239cefc;
         if (!mem_eq_seh(gs, kGs, sizeof kGs)) { g_gsState = "bytes diferentes (exe novo?)"; return; }
         g_gsDet = new x0::hot::Detour((uint64_t)gs, (uint64_t)&gs_detour, &g_gsTramp);
         if (g_gsDet->hook()) g_gsState = "on"; else { delete g_gsDet; g_gsDet = nullptr; g_gsTramp = 0; g_gsState = "FALHOU"; }
@@ -5248,7 +5431,7 @@ namespace
                                       0x0F, 0x29, 0xBC, 0x24, 0xF0, 0x04, 0x00, 0x00, 0x0F, 0x29, 0xB4, 0x24, 0xE0, 0x04, 0x00, 0x00, 0x48, 0x89, 0xCE};
         static const uint8_t kClr[] = {0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x05};
         static const uint8_t kAdd[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05};
-        uint8_t* lu = base + 0x2397454;
+        uint8_t* lu = base + 0x239b9f4;
         if (!mem_eq_seh(lu, kLu, sizeof kLu) || !mem_eq_seh(base + 0x53671c, kClr, sizeof kClr) || !mem_eq_seh(base + 0x53677a, kAdd, sizeof kAdd)) { g_luState = "bytes diferentes (exe novo?)"; return; }
         g_luClr = reinterpret_cast<TagFn>(base + 0x53671c);
         g_luAdd = reinterpret_cast<TagFn>(base + 0x53677a);
@@ -5433,7 +5616,7 @@ namespace
     auto tb_install(uint8_t* base) -> void
     {
         static const uint8_t kTb[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0xB8, 0x68, 0x22, 0x00, 0x00, 0xE8};
-        uint8_t* tb = base + 0x237106c;
+        uint8_t* tb = base + 0x237560c;
         if (!mem_eq_seh(tb, kTb, sizeof kTb)) { g_tbState = "bytes diferentes (exe novo?)"; return; }
         g_tbDet = new x0::hot::Detour((uint64_t)tb, (uint64_t)&tb_detour, &g_tbTramp);
         if (g_tbDet->hook()) g_tbState = "on"; else { delete g_tbDet; g_tbDet = nullptr; g_tbTramp = 0; g_tbState = "FALHOU"; }
@@ -5468,7 +5651,7 @@ namespace
         static const uint8_t kNw[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x01, 0x00, 0x00};
         static const uint8_t kNwRst[] = {0x80, 0xB9, 0xC8, 0x12, 0x00, 0x00, 0x00};
         static const uint8_t kTp[] = {0x80, 0x89, 0x44, 0x05, 0x00, 0x00, 0x20, 0xC6, 0x81, 0xC8, 0x12, 0x00, 0x00, 0x01};
-        uint8_t* nw = base + 0x2167e2a;
+        uint8_t* nw = base + 0x216c3ca;
         if (!mem_eq_seh(nw, kNw, sizeof kNw) || !mem_eq_seh(nw + 0x61, kNwRst, sizeof kNwRst) || !mem_eq_seh(base + 0x116bb94, kTp, sizeof kTp)) { g_nwState = "bytes diferentes (exe novo?)"; return; }
         g_nwDet = new x0::hot::Detour((uint64_t)nw, (uint64_t)&nw_detour, &g_nwTramp);
         if (g_nwDet->hook()) g_nwState = "on"; else { delete g_nwDet; g_nwDet = nullptr; g_nwTramp = 0; g_nwState = "FALHOU"; }
@@ -5528,8 +5711,12 @@ namespace
             if (!active || !active[v]) { g_ddQ[v].clear(); g_ddSendAt[v] = 0; }
         ReleaseSRWLockExclusive(&g_ddLock);
     }
+    volatile uintptr_t g_bxTgtE[s2nmc::kViews] = {};
+    volatile ULONGLONG g_bxUpdAt = 0;
     auto dmg_update_views(UObject* const* tgts, UObject* const* pups, int count) -> void
     {
+        for (int v = 0; v < s2nmc::kViews; ++v) g_bxTgtE[v] = v < count && tgts && tgts[v] ? dd_ent_seh(tgts[v], nullptr) : 0;
+        g_bxUpdAt = GetTickCount64();
         if (!g_ddDet) return;
         uintptr_t nt[s2nmc::kViews] = {};
         uintptr_t np[s2nmc::kViews] = {};
@@ -5574,7 +5761,7 @@ namespace
         InterlockedIncrement(&g_ddTgtN);
         DRaw r{};
         if (!d || !dd_read_seh(d, &r)) { InterlockedIncrement(&g_ddRead); return false; }
-        uint32_t pl = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + 0x9eda140);
+        uint32_t pl = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + 0x9ee1140);
         switch (s2nmc::dd_keep(r.atk, pl, r.ty, r.src, GetTickCount64() - g_ddSendAt[view]))
         {
         case s2nmc::kDdNoAtk: InterlockedIncrement(&g_ddNoAtk); return false;
@@ -5606,7 +5793,7 @@ namespace
     SRWLOCK g_ffLock = SRWLOCK_INIT;
     std::vector<FRaw> g_ffQ;
     volatile LONG g_ffSeen = 0, g_ffKept = 0, g_ffOther = 0, g_ffBleed = 0, g_ffRead = 0, g_ffFull = 0, g_ffApOk = 0, g_ffApExc = 0;
-    auto pl_id() -> uint32_t { return *reinterpret_cast<const uint32_t*>(reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + 0x9eda140); }
+    auto pl_id() -> uint32_t { return *reinterpret_cast<const uint32_t*>(reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + 0x9ee1140); }
     auto ff_slot(uintptr_t e) -> int
     {
         if (!g_ffOn || GetTickCount64() - g_ffAt > 2000) return -1;
@@ -5732,6 +5919,234 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
     s2n_si::Gate g_siGate;
+    // natbrfx (#129): see s2nmc::bx_kind. Host: the effect dispatcher detour notes DragWeapon / KnockDown effects whose target is a
+    // joiner's target or puppet; bx_host_str sends them to that joiner as #NB:seq,kind,hostUid (repeated kBxKeepMs, applied once).
+    // A Burer's hit on the puppet (the thrown object) goes into natdmg's queue like a hit on the target (bit 4).
+    using FxFn = void (*)(void*, void*, uint32_t, uint64_t, float);
+    using DragFn = void (*)(void**, uint32_t);
+    uint64_t g_bxTramp = 0;
+    PLH::x64Detour* g_bxDet = nullptr;
+    const char* g_bxState = "nao instalado";
+    DragFn g_bxDrag = nullptr;
+    struct BxEv { int seq = 0; int kind = 0; uint32_t src = 0; int64_t ms = 0; int32_t uid = -1; bool logged = false; };
+    SRWLOCK g_bxLock = SRWLOCK_INIT;
+    std::vector<BxEv> g_bxQ[s2nmc::kViews];
+    int g_bxSeq[s2nmc::kViews] = {};
+    ULONGLONG g_bxLast[s2nmc::kViews][3] = {};
+    volatile LONG g_bxSeen = 0, g_bxKept = 0, g_bxPupDmg = 0, g_bxTy[128] = {};
+    constexpr int kBrN = 16;
+    volatile uint32_t g_brId[kBrN] = {};
+    volatile ULONGLONG g_brAt[kBrN] = {};
+    auto bx_burer_note(UObject* o) -> void
+    {
+        uint32_t id = 0xFFFFFFFFu;
+        if (!dd_ent_seh(o, &id) || id >= 0x8000000u) return;
+        ULONGLONG t = GetTickCount64();
+        int old = 0;
+        for (int i = 0; i < kBrN; ++i)
+        {
+            if (g_brId[i] == id) { g_brAt[i] = t; return; }
+            if (g_brAt[i] < g_brAt[old]) old = i;
+        }
+        g_brAt[old] = 0; MemoryBarrier(); g_brId[old] = id; MemoryBarrier(); g_brAt[old] = t;
+    }
+    auto bx_is_burer(uint32_t id) -> bool
+    {
+        if (id >= 0x8000000u) return false;
+        ULONGLONG t = GetTickCount64();
+        for (int i = 0; i < kBrN; ++i)
+            if (g_brId[i] == id && t - g_brAt[i] < 3000) return true;
+        return false;
+    }
+    // Target id and effect type of one dispatcher call; -1 = not readable (prototype not resolved yet: the game resolves it itself).
+    auto bx_peek_seh(void* fx, void* ef, uint32_t& tid) -> int
+    {
+        __try
+        {
+            auto* slot = *reinterpret_cast<uint8_t**>(reinterpret_cast<uint8_t*>(fx) + 0x108);
+            if (reinterpret_cast<uintptr_t>(slot) < 0x10000) return -1;
+            tid = *reinterpret_cast<uint32_t*>(slot + 0x10);
+            auto* pr = *reinterpret_cast<uint8_t**>(reinterpret_cast<uint8_t*>(ef) + 0x30);
+            if (reinterpret_cast<uintptr_t>(pr) < 0x10000) return -1;
+            return *reinterpret_cast<int32_t*>(pr + 0x6c);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    }
+    auto bx_view_of(uint32_t tid) -> int
+    {
+        if (tid >= 0x8000000u || GetTickCount64() - g_bxUpdAt >= 2000) return -1;
+        for (int v = 0; v < s2nmc::kViews; ++v)
+        {
+            uintptr_t t = g_bxTgtE[v], p = g_ddPup[v];
+            if ((t && dd_id_seh(t) == tid) || (p && dd_id_seh(p) == tid)) return v;
+        }
+        return -1;
+    }
+    void bx_detour(void* fx, void* ef, uint32_t src, uint64_t p4, float p5)
+    {
+        if (C.natbrfx && fx && ef)
+        {
+            uint32_t tid = 0xFFFFFFFFu;
+            int ty = bx_peek_seh(fx, ef, tid);
+            int v = ty >= 0 ? bx_view_of(tid) : -1;
+            if (v >= 0)
+            {
+                InterlockedIncrement(&g_bxSeen);
+                if (ty < 128) InterlockedIncrement(&g_bxTy[ty]);
+                int k = s2nmc::bx_kind(ty);
+                ULONGLONG t = GetTickCount64();
+                AcquireSRWLockExclusive(&g_bxLock);
+                double since = k ? (t - g_bxLast[v][k]) / 1000.0 : 0;
+                if (s2nmc::bx_send(C.natbrfx, k, src, pl_id(), since))
+                {
+                    g_bxLast[v][k] = t;
+                    BxEv e; e.kind = k; e.src = src; e.ms = wall_ms();
+                    if (++g_bxSeq[v] > 999999) g_bxSeq[v] = 1;
+                    e.seq = g_bxSeq[v];
+                    auto& q = g_bxQ[v];
+                    if (q.size() >= 16) q.erase(q.begin());
+                    q.push_back(e);
+                    InterlockedIncrement(&g_bxKept);
+                }
+                ReleaseSRWLockExclusive(&g_bxLock);
+            }
+        }
+        reinterpret_cast<FxFn>(g_bxTramp)(fx, ef, src, p4, p5);
+    }
+    // natbrfx 4: view whose puppet ent is e when the hit's attacker is a Burer the host lists, else -1.
+    auto bx_pup_view(uintptr_t e, const uint8_t* dd) -> int
+    {
+        if (!e || !(C.natbrfx & 4)) return -1;
+        int v = -1;
+        for (int i = 0; i < s2nmc::kViews; ++i) if (g_ddPup[i] == e) { v = i; break; }
+        if (v < 0) return -1;
+        DRaw r{};
+        if (!dd_read_seh(dd, &r)) return -1;
+        return s2nmc::bx_pup_fwd(C.natbrfx, true, bx_is_burer(r.atk)) ? v : -1;
+    }
+    auto bx_install(uint8_t* base) -> void
+    {
+        static const uint8_t kF[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x48, 0x02, 0x00, 0x00, 0x44, 0x0F, 0x29, 0x8C, 0x24};
+        static const uint8_t kG[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD3, 0xE8};
+        if (mem_eq_seh(base + 0x67d434a, kG, sizeof kG)) g_bxDrag = reinterpret_cast<DragFn>(base + 0x67d434a);
+        if (bul_hook(base + 0x25bbfde, kF, sizeof kF, (void*)&bx_detour, g_bxTramp, g_bxDet)) g_bxState = "on";
+        else g_bxState = "bytes diferentes (exe novo?)";
+        logl(std::string("NOLA natbrfx: despachante de efeitos FUN_1425b7a3e ") + g_bxState + ", desarme local FUN_1467cfdb0 " + (g_bxDrag ? "ok" : "bytes diferentes"));
+    }
+    long g_bxLogN = 0;
+    ULONGLONG g_bxDiagAt = 0;
+    // The game's own local-player disarm (dispatcher case 0x36 when the target is the local player): FUN_1467cfdb0(&pc, source).
+    auto bx_drag_seh(UObject* me, uint32_t src) -> int
+    {
+        uintptr_t pf0 = s2n_pf::save();
+        __try { void* pc = me; g_bxDrag(&pc, src); return 1; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { s2n_pf::fix(pf0); return -1; }
+    }
+    auto bx_host_str(int64_t wnow, int view) -> std::string
+    {
+        if (!g_bxDet || view < 0 || view >= s2nmc::kViews) return {};
+        std::vector<BxEv> q;
+        AcquireSRWLockExclusive(&g_bxLock);
+        auto& Q = g_bxQ[view];
+        while (!Q.empty() && wnow - Q.front().ms > s2nmc::kBxKeepMs) Q.erase(Q.begin());
+        if (!C.natbrfx) Q.clear();
+        q = Q;
+        ReleaseSRWLockExclusive(&g_bxLock);
+        std::string out;
+        for (BxEv& e : q)
+        {
+            if (e.uid < 0)
+            {
+                e.uid = 0;
+                for (auto& [o, s] : H.sel)
+                {
+                    uint32_t id = 0xFFFFFFFFu;
+                    if (UObject* a = s.r.get(); a && dd_ent_seh(a, &id) && id == e.src) { e.uid = s.uid; break; }
+                }
+                bool first = false;
+                AcquireSRWLockExclusive(&g_bxLock);
+                for (BxEv& x : g_bxQ[view]) if (x.seq == e.seq) { x.uid = e.uid; first = !x.logged; x.logged = true; }
+                ReleaseSRWLockExclusive(&g_bxLock);
+                if (first && g_bxLogN < 200)
+                {
+                    ++g_bxLogN;
+                    char b[260];
+                    snprintf(b, sizeof b, "NOLA natbrfx (host v=%d): %s no alvo/boneco do cliente, fonte ecs=%u uid host=%d seq=%d (enviado por %lld ms)", view,
+                             e.kind == s2nmc::kBxDisarm ? "DESARME (DragWeapon)" : "DERRUBADA (KnockDown)", e.src, e.uid, e.seq, (long long)s2nmc::kBxKeepMs);
+                    logl(b);
+                }
+            }
+            char t[64];
+            snprintf(t, sizeof t, "%d,%d,%d", e.seq, e.kind, e.uid);
+            if (!out.empty()) out += ";";
+            out += t;
+        }
+        ULONGLONG now = GetTickCount64();
+        if (C.natlog && now - g_bxDiagAt >= 10000 && (g_bxSeen || g_bxPupDmg))
+        {
+            g_bxDiagAt = now;
+            std::string ty;
+            for (int i = 0; i < 128; ++i) if (g_bxTy[i]) { ty += " 0x" + [&] { char h[8]; snprintf(h, sizeof h, "%x", i); return std::string(h); }() + "=" + std::to_string(g_bxTy[i]); g_bxTy[i] = 0; }
+            logl("NOLA natbrfx 10 s (host): efeitos no alvo/boneco de clientes=" + std::to_string(g_bxSeen) + " enviados=" + std::to_string(g_bxKept) +
+                 " golpes de burer no boneco repassados=" + std::to_string(g_bxPupDmg) + " tipos:" + (ty.empty() ? std::string(" -") : ty));
+            g_bxSeen = g_bxKept = g_bxPupDmg = 0;
+        }
+        return out.empty() ? out : "#NB:" + out;
+    }
+    std::unordered_map<int, double> g_bcSeen;
+    double g_bcPruneAt = 0;
+    long g_bcLogN = 0;
+    auto bx_client(const std::string& s, double now) -> void
+    {
+        if (now - g_bcPruneAt >= 1)
+        {
+            g_bcPruneAt = now;
+            for (auto it = g_bcSeen.begin(); it != g_bcSeen.end();) { if (now - it->second > 5) it = g_bcSeen.erase(it); else ++it; }
+        }
+        if (s.empty()) return;
+        UObject* me = K.me.real ? K.me.r.get() : nullptr;
+        size_t i = 0;
+        while (i < s.size())
+        {
+            size_t j = s.find(';', i);
+            if (j == std::string::npos) j = s.size();
+            int sq = 0, kind = 0, uid = 0;
+            if (sscanf_s(s.substr(i, j - i).c_str(), "%d,%d,%d", &sq, &kind, &uid) != 3) { i = j + 1; continue; }
+            i = j + 1;
+            if (g_bcSeen.count(sq)) { g_bcSeen[sq] = now; continue; }
+            g_bcSeen[sq] = now;
+            if (!me) continue;
+            uint32_t src = 0xFFFFFFFEu;
+            for (auto& [k, e] : K.E) if (uid && e.h.uid == uid && e.luid && e.st == LIVE) { src = (uint32_t)e.luid; break; }
+            bool alive = alive_of(me) && c_float(me, STR("GetHP"), 0.f) > 0;
+            bool prot = now < g_dcProtUntil;
+            bool weapon = false;
+            if (kind == s2nmc::kBxDisarm)
+                if (UObject* w = c_obj(me, STR("GetWeaponInHandsMeshComponent"))) weapon = c_obj(w, STR("GetSkeletalMeshAsset")) != nullptr;
+            int act = s2nmc::bx_apply(C.natbrfx, kind, alive, s2x_nd_apply_ok(), prot, weapon);
+            const char* res = "ignorado";
+            if (act == s2nmc::kBxDisarm)
+            {
+                int r = g_bxDrag ? bx_drag_seh(me, src) : -2;
+                res = r == 1 ? "arma sai da mao (FUN_1467cfdb0, como o desarme do jogo)" : r == -2 ? "FUN_1467cfdb0 nao resolvida" : "excecao";
+            }
+            else if (act == s2nmc::kBxKnock)
+            {
+                Call c(me, STR("OnKnockDown"));
+                c.i(STR("SourceId"), (int32_t)src);
+                res = c.run() ? "jogador derrubado (Obj.OnKnockDown)" : "OnKnockDown falhou";
+            }
+            if (g_bcLogN < 200)
+            {
+                ++g_bcLogN;
+                char b[320];
+                snprintf(b, sizeof b, "NOLA natbrfx (cliente): seq=%d %s do burer uid host=%d (copia ecs=%u): %s [vivo=%d portao=%d protecao=%d arma=%d]", sq,
+                         kind == s2nmc::kBxDisarm ? "desarme" : kind == s2nmc::kBxKnock ? "derrubada" : "?", uid, src, res, alive ? 1 : 0, s2x_nd_apply_ok() ? 1 : 0,
+                         prot ? 1 : 0, weapon ? 1 : 0);
+                logl(b);
+            }
+        }
+    }
     s2n_si::Stats g_siStats;
     SRWLOCK g_siLock = SRWLOCK_INIT;
     volatile LONG64 g_siUntil = 0;
@@ -5768,6 +6183,8 @@ namespace
         }
         int dv = dd_tgt_view(e);
         if (dv >= 0 && dd_capture(dv, reinterpret_cast<const uint8_t*>(dd))) return;
+        int bv = bx_pup_view(e, reinterpret_cast<const uint8_t*>(dd));
+        if (bv >= 0 && dd_capture(bv, reinterpret_cast<const uint8_t*>(dd))) { InterlockedIncrement(&g_bxPupDmg); return; }
         if (dd_pup_any(e)) InterlockedIncrement(&g_ddPupN);
         if (e && g_cpN > 0)
         {
@@ -5990,9 +6407,9 @@ namespace
         static const uint8_t kD[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x02, 0x00, 0x00};
         static const uint8_t kB[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0xF3, 0x0F, 0x10, 0x42, 0x10, 0x8B, 0x42, 0x14, 0x0F, 0xB7, 0x7A, 0x20};
         static const uint8_t kX[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x80, 0xB9, 0x80, 0x00, 0x00, 0x00, 0x00};
-        bool ok = mem_eq_seh(base + 0x6c4e86e, kB, sizeof kB) && mem_eq_seh(base + 0x25fcefa, kX, sizeof kX);
+        bool ok = mem_eq_seh(base + 0x6c52e08, kB, sizeof kB) && mem_eq_seh(base + 0x260149a, kX, sizeof kX);
         if (ok && bul_hook(base + 0xc4c814, kD, sizeof kD, (void*)&dd_detour, g_ddTramp, g_ddDet))
-        { g_ddBuild = base + 0x6c4e86e; g_ddDtor = base + 0x25fcefa; g_ddState = "on"; }
+        { g_ddBuild = base + 0x6c52e08; g_ddDtor = base + 0x260149a; g_ddState = "on"; }
         else { g_ddState = ok ? "650bee falhou" : "bytes diferentes (exe novo?)"; C.natdmg = 0; }
         logl(std::string("NOLA b206 natdmg: damage entry FUN_140650bee ") + g_ddState);
     }
@@ -6189,7 +6606,7 @@ namespace
         static const uint8_t kIvA[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xD6, 0x48};
         static const uint8_t kIvB[] = {0x31, 0xFF, 0x48, 0x85, 0xC9, 0x74, 0x41, 0x48, 0x8B, 0x81, 0x50, 0x06, 0x00, 0x00,
                                        0x48, 0x8B, 0x88, 0x78, 0x06, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x74, 0x2E};
-        uint8_t* iv = base + 0x6b07ee0;
+        uint8_t* iv = base + 0x6b0c47a;
         if (mem_eq_seh(iv, kIvA, sizeof kIvA) && mem_eq_seh(iv + 0x18, kIvB, sizeof kIvB))
         {
             g_ivDet = new x0::hot::Detour((uint64_t)iv, (uint64_t)&iv_detour, &g_ivTramp);
@@ -6254,8 +6671,8 @@ namespace
         __try
         {
             int idx = *reinterpret_cast<const int*>(w), ser = *reinterpret_cast<const int*>(w + 4);
-            if (!ser || idx < 0 || idx >= *reinterpret_cast<int*>(base + 0xa0d49a4)) return nullptr;
-            uint8_t* ch = reinterpret_cast<uint8_t**>(*reinterpret_cast<uint8_t**>(base + 0xa0d4990))[idx >> 16];
+            if (!ser || idx < 0 || idx >= *reinterpret_cast<int*>(base + 0xa0db9a4)) return nullptr;
+            uint8_t* ch = reinterpret_cast<uint8_t**>(*reinterpret_cast<uint8_t**>(base + 0xa0db990))[idx >> 16];
             if (!ch) return nullptr;
             uint8_t* it = ch + (size_t)(idx & 0xffff) * 0x18;
             if (*reinterpret_cast<int*>(it + 0x10) != ser || (*reinterpret_cast<uint32_t*>(it + 8) & 0x10200000)) return nullptr;
@@ -6302,10 +6719,10 @@ namespace
     }
     auto cv_install(uint8_t* base) -> void
     {
-        uint8_t* site = base + 0x2372df5;
-        uint8_t* zero = base + 0x23712b8;
-        uint8_t* store = base + 0x23712ba;
-        uint8_t* cont = base + 0x2372e02;
+        uint8_t* site = base + 0x2377395;
+        uint8_t* zero = base + 0x2375858;
+        uint8_t* store = base + 0x237585a;
+        uint8_t* cont = base + 0x23773a2;
         static const uint8_t kSite[] = {0x80, 0xB8, 0x31, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x84, 0xB6, 0xE4, 0xFF, 0xFF, 0x8A, 0x88, 0x30, 0x09, 0x00, 0x00};
         static const uint8_t kStore[] = {0x31, 0xC0, 0x48, 0x8B, 0x4B, 0x08, 0x88, 0x81, 0x11, 0x01, 0x00, 0x00};
         if (!mem_eq_seh(site, kSite, sizeof kSite) || !mem_eq_seh(zero, kStore, sizeof kStore)) { g_cvState = "bytes diferentes (exe novo?)"; return; }
@@ -6506,8 +6923,8 @@ namespace
         }
         else g_thState = "bytes diferentes (exe novo?)";
         static const uint8_t kHo[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x41, 0x54, 0x85, 0xC0, 0x0F, 0x84, 0xE8,
-                                      0x00, 0x00, 0x00, 0x8B, 0x56, 0x50, 0x31, 0xC9, 0x85, 0xD2, 0x78, 0x4D, 0x39, 0x15, 0x28, 0x44,
-                                      0x47, 0x09, 0x7E, 0x45, 0x44, 0x0F, 0xB7, 0xC2, 0x48, 0x8B, 0x0D, 0x07, 0x44, 0x47, 0x09};
+                                      0x00, 0x00, 0x00, 0x8B, 0x56, 0x50, 0x31, 0xC9, 0x85, 0xD2, 0x78, 0x4D, 0x39, 0x15, 0x28, 0xB4,
+                                      0x47, 0x09, 0x7E, 0x45, 0x44, 0x0F, 0xB7, 0xC2, 0x48, 0x8B, 0x0D, 0x07, 0xB4, 0x47, 0x09};
         uint8_t* ho = base + 0xc6055a;
         if (mem_eq_seh(ho, kHo, sizeof kHo))
         {
@@ -6516,21 +6933,21 @@ namespace
         }
         else g_hoState = "bytes diferentes (exe novo?)";
         cv_install(base);
-        logl(std::string("NOLA b191w: threat-cache writer detour ") + g_thState + ", holster tick detour " + g_hoState + ", cover pose gate exe+0x2372df5 " + g_cvState);
+        logl(std::string("NOLA b191w: threat-cache writer detour ") + g_thState + ", holster tick detour " + g_hoState + ", cover pose gate exe+0x2377395 " + g_cvState);
     }
     auto gen_install(uint8_t* base) -> void
     {
         static const uint8_t kPick[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xB8, 0x01, 0x00, 0x00, 0x0F, 0x29, 0xBC, 0x24, 0xA0};
         static const uint8_t kRed[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xB8, 0x00, 0x00, 0x00, 0x48, 0x89, 0xD6};
-        static const uint8_t kSid[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0xC2, 0xE9};
+        static const uint8_t kSid[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0x22, 0x14};
         static const uint8_t kRes[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x85, 0xD2, 0x0F, 0x84, 0x88, 0x00, 0x00, 0x00};
-        if (!mem_eq_seh(base + 0x854bbe, kPick, sizeof kPick) || !mem_eq_seh(base + 0x6898afe, kRed, sizeof kRed) ||
-            !mem_eq_seh(base + 0x25db0e4, kSid, sizeof kSid) || !mem_eq_seh(base + 0x989d88, kRes, sizeof kRes))
+        if (!mem_eq_seh(base + 0x854bbe, kPick, sizeof kPick) || !mem_eq_seh(base + 0x689d098, kRed, sizeof kRed) ||
+            !mem_eq_seh(base + 0x25df684, kSid, sizeof kSid) || !mem_eq_seh(base + 0x989d88, kRes, sizeof kRes))
         { g_genState = "bytes diferentes (exe novo?)"; return; }
-        g_genSid = reinterpret_cast<GenSidFn>(base + 0x25db0e4);
+        g_genSid = reinterpret_cast<GenSidFn>(base + 0x25df684);
         g_genResize = reinterpret_cast<GenResizeFn>(base + 0x989d88);
-        g_genRedress = reinterpret_cast<GenRedressFn>(base + 0x6898afe);
-        g_genTab = base + 0xb10f588;
+        g_genRedress = reinterpret_cast<GenRedressFn>(base + 0x689d098);
+        g_genTab = base + 0xb1165f8;
         g_genDet = new x0::hot::Detour((uint64_t)(base + 0x854bbe), (uint64_t)&gen_pick_detour, &g_genTramp);
         if (g_genDet->hook()) g_genState = "on"; else { delete g_genDet; g_genDet = nullptr; g_genTramp = 0; g_genState = "FALHOU"; }
     }
@@ -6558,7 +6975,7 @@ namespace
             if (g_maDet->hook()) g_maState = "on"; else { delete g_maDet; g_maDet = nullptr; g_maTramp = 0; g_maState = "FALHOU"; }
         }
         else g_maState = "bytes diferentes (exe novo?)";
-        static const uint8_t kSt[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x05, 0x67, 0x0F, 0xCA,
+        static const uint8_t kSt[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x05, 0x67, 0x7F, 0xCA,
                                       0x09, 0x48, 0x31, 0xE0, 0x48, 0x89, 0x44, 0x24, 0x28, 0x48, 0x8B, 0x09, 0x8B, 0x81, 0x1C, 0x04};
         uint8_t* sf = base + 0x1e8b48;
         if (mem_eq_seh(sf, kSt, sizeof kSt))
@@ -6591,6 +7008,7 @@ namespace
         else g_iaState = "bytes diferentes (exe novo?)";
         bul_install(base);
         dmg_install(base);
+        bx_install(base);
         gen_install(base);
         inv_install(base);
         gs_install(base);
@@ -6682,6 +7100,313 @@ namespace
             if (u) { set_relation(e.luid, u, 0); set_relation(u, e.luid, 0); }
         }
         e.relMe = me; e.relPup = pup; e.relTgt = tgt; e.relGen = K.plGen;
+    }
+
+    // natfoe (#74, client): a copy whose host row carries kFoe (alive, in threat, focused on a player) is put in the local player's
+    // observer list (s2n_obs_native: the game's own add + noticed), refreshed every kFoeEvery s, and taken out kFoeOff s after the bit
+    // goes away, at once when the copy dies or is released (the HUD reads the observer's slot while the entry is fresh). Bit 2 also
+    // writes an enemy relation between the copy and the local player while the bit holds.
+    int g_foeAdd = 0, g_foeRef = 0, g_foeDel = 0, g_foeFail = 0, g_foeRelN = 0, g_foeLog = 0;
+    bool g_foeWhy = false;
+    uint32_t g_foePid = 0xFFFFFFFFu;
+    std::unordered_set<int32_t> g_foeListed;  // luids this client put in the local player's observer list
+
+    // natfoe bit 8 (#74, client only): the HUD collector FUN_140693e2e (b_00069.c:2703) keeps an observer only when the hostility check
+    // FUN_1421a4e60 says yes, and a copy fails it on its targeting AI off flag (targeting +0x100 -> +0xc = 1, live probe 2026-12-14);
+    // the copy's AI must stay off. The detour calls the original first and turns a "no" into "yes" only when (1) the call comes from
+    // the collector's single call site (return exe+0x693f28, the call at exe+0x693f23 is checked at install), (2) the target uid is
+    // the local player id and (3) the observer (targeting +0xe0 -> +0x10 = uid) is a copy natfoe has listed. The other 37 call sites
+    // (AI target choice, perception, etc.) never match (1), so AI targeting is unchanged.
+    using HostileFn = uint64_t (*)(void*, uint32_t*, uint64_t, char);
+    constexpr uint32_t kHsRva = 0x21a9400, kHsCallRva = 0x693f23;
+    constexpr int kHsMax = 32;
+    uint64_t g_hsTramp = 0;
+    PLH::x64Detour* g_hsDet = nullptr;
+    uintptr_t g_hsRet = 0;
+    const char* g_hsState = "nao instalado";
+    bool g_hsTried = false;
+    volatile LONG g_hsOn = 0, g_hsForced = 0, g_hsN = 0;
+    volatile LONG g_hsLuid[kHsMax] = {};   // listed copies' luids (game thread writes, detour reads)
+    volatile LONG g_hsHit[kHsMax] = {};    // 1 = the detour forced "hostile" for g_hsLuid[i] since the last log
+    volatile LONG g_hsPid = -1;
+    double g_hsLogAt = 0;
+    LONG g_hsLogged = -1;
+    auto hs_obs_seh(void* t, uint32_t* uid, uint32_t& obs) -> bool
+    {
+        __try
+        {
+            if (!t || !uid || (LONG)*uid != g_hsPid) return false;
+            auto* ent = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(t) + 0xe0);
+            if (!ent) return false;
+            obs = *reinterpret_cast<uint32_t*>(ent + 0x10);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    uint64_t hs_detour(void* t, uint32_t* uid, uint64_t p3, char p4)
+    {
+        uint64_t r = reinterpret_cast<HostileFn>(g_hsTramp)(t, uid, p3, p4);
+        if ((r & 0xff) || !g_hsOn || reinterpret_cast<uintptr_t>(_ReturnAddress()) != g_hsRet) return r;
+        uint32_t obs = 0;
+        if (!hs_obs_seh(t, uid, obs)) return r;
+        LONG n = g_hsN;
+        for (LONG i = 0; i < n && i < kHsMax; ++i)
+            if ((uint32_t)g_hsLuid[i] == obs && s2nmc::foe_hud_force(g_hsOn ? 8 : 0, false, true, true, true))
+            {
+                InterlockedIncrement(&g_hsForced);
+                g_hsHit[i] = 1;
+                return (r & ~0xffull) | 1;
+            }
+        return r;
+    }
+    auto hs_read5_seh(const uint8_t* p, uint8_t* out) -> bool
+    {
+        __try { std::memcpy(out, p, 5); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    auto hs_install() -> void
+    {
+        if (g_hsTried) return;
+        g_hsTried = true;
+        auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+        static const uint8_t kHs[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x48,
+                                      0x44, 0x89, 0xCB, 0x44, 0x89, 0xC5, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCF};
+        uint8_t* fn = base + kHsRva;
+        uint8_t* call = base + kHsCallRva;
+        uint8_t cb[5] = {};
+        bool callOk = hs_read5_seh(call, cb) && cb[0] == 0xE8 && call + 5 + *reinterpret_cast<int32_t*>(cb + 1) == fn;
+        if (!mem_eq_seh(fn, kHs, sizeof kHs) || !callOk) g_hsState = "bytes diferentes (exe novo?)";
+        else
+        {
+            g_hsRet = reinterpret_cast<uintptr_t>(call + 5);
+            g_hsDet = new x0::hot::Detour((uint64_t)fn, (uint64_t)&hs_detour, &g_hsTramp);
+            if (g_hsDet->hook()) g_hsState = "on";
+            else { delete g_hsDet; g_hsDet = nullptr; g_hsTramp = 0; g_hsState = "FALHOU"; }
+        }
+        logl(std::string("NOLA natfoe: gancho hostilidade HUD exe+0x21a9400 (so a chamada do coletor exe+0x693f23, alvo = jogador local, observador = copia listada) ") + g_hsState);
+    }
+    // Copies the listed set into the detour's fixed table (game thread).
+    auto hs_sync() -> void
+    {
+        g_hsOn = (C.natfoe & 8) && g_hsDet ? 1 : 0;
+        g_hsPid = s2nmc::foe_pid_ok(g_foePid) ? (LONG)g_foePid : -1;
+        LONG n = 0;
+        for (int32_t l : g_foeListed)
+        {
+            if (n >= kHsMax) break;
+            if (g_hsLuid[n] != l) { g_hsLuid[n] = l; g_hsHit[n] = 0; }
+            ++n;
+        }
+        g_hsN = n;
+    }
+    auto foe_call(Ent& e, int op, bool notice, const char* why) -> int
+    {
+        uint32_t pid = 0xFFFFFFFFu;
+        std::string w;
+        int r = s2n_obs_native(op, (uint32_t)e.luid, notice, &pid, g_foeWhy ? nullptr : &w);
+        if (!g_foeWhy) { g_foeWhy = true; logl("NOLA natfoe: lista de observadores do jogador local: " + (w.empty() ? std::string("?") : w) + " r=" + std::to_string(r)); }
+        if (pid != 0xFFFFFFFFu) g_foePid = pid;
+        if (g_foeLog < 300 && (notice || op < 0 || (r != 0 && r != 7)))
+        {
+            ++g_foeLog;
+            char b[300];
+            snprintf(b, sizeof b, "NOLA natfoe: copia uid=%d (_%s) luid=%d %s na lista do jogador local (id %u): r=%d (%s)", e.h.uid, e.h.nm.c_str(), e.luid,
+                     op > 0 ? (notice ? "ENTRA (alerta + bussola)" : "renovada") : "SAI", pid, r, why);
+            logl(b);
+        }
+        return r;
+    }
+    // Writes the copy<->local player relation through the game's natives (uid 0 allowed): want = kFoeRel, or 0 = give back the value
+    // read before the first write. Logs every write (capped) with the value read back.
+    auto foe_rel_write(Ent& e, int want, const char* why) -> void
+    {
+        uint32_t pid = g_foePid;
+        if (want && !e.foeRel)
+        {
+            int32_t v = 0;
+            int lv = -1;
+            e.foeRelOld = s2n_obs_rel(0, (uint32_t)e.luid, pid, &v, &lv) == 0 ? v : 0;
+        }
+        int32_t w = s2nmc::foe_rel_value(want, e.foeRelOld);
+        int lev = -1;
+        int r = s2n_obs_rel(1, (uint32_t)e.luid, pid, &w, &lev);
+        ++g_foeRelN;
+        if (g_foeLog < 300)
+        {
+            ++g_foeLog;
+            char b[300];
+            snprintf(b, sizeof b, "NOLA natfoe: relacao copia uid=%d luid=%d <-> jogador local (id %u): %s %d -> lida %d nivel %d r=%d (%s)", e.h.uid, e.luid, pid,
+                     want ? "INIMIGO" : "devolvida", s2nmc::foe_rel_value(want, e.foeRelOld), w, lev, r, why);
+            logl(b);
+        }
+    }
+    auto foe_drop(Ent& e, const char* why) -> void
+    {
+        if (e.foeOn && e.luid)
+        {
+            int r = foe_call(e, -1, false, why);
+            (r == 0 || r == 7) ? ++g_foeDel : ++g_foeFail;
+            g_foeListed.erase(e.luid);
+            hs_sync();
+        }
+        e.foeOn = false;
+        e.foeProbed = false;
+        e.foeForced = false;
+        if (e.foeRel && e.luid && s2nmc::foe_pid_ok(g_foePid)) foe_rel_write(e, 0, why);
+        e.foeRel = 0;
+    }
+    auto foe_tick(Ent& e, double now) -> void
+    {
+        if (!e.luid) return;
+        bool alive = (e.h.fl & 1) != 0;
+        bool foe = alive && (e.h.fl & s2nmc::kFoe);
+        if (foe) e.foeSeen = now;
+        if (!alive) { if (e.foeOn || e.foeRel) foe_drop(e, "morta no host"); return; }
+        int op = s2nmc::foe_obs(C.natfoe, foe, e.foeOn, now - e.foeAt, now - e.foeSeen);
+        if (op > 0 && !s2nmc::foe_add_ok(s2n_obs_native(0, (uint32_t)e.luid, false, nullptr, nullptr))) { if (e.foeOn) foe_drop(e, "cadeia de IA da copia com elo nulo (slot+0x670)"); return; }
+        if (op > 0)
+        {
+            bool first = !e.foeOn;
+            if (C.natfoe & 8) hs_install();
+            int r = foe_call(e, 1, first, first ? "host: em ameaca e focado num jogador" : "renovacao");
+            e.foeAt = now;
+            if (r == 0) { e.foeOn = true; g_foeListed.insert(e.luid); first ? ++g_foeAdd : ++g_foeRef; hs_sync(); }
+            else ++g_foeFail;
+            // bit 8: the first time the HUD hostility detour forced "hostile" for this copy
+            if (e.foeOn && !e.foeForced && g_foeLog < 300)
+                for (LONG i = 0; i < g_hsN && i < kHsMax; ++i)
+                    if (g_hsLuid[i] == e.luid && g_hsHit[i])
+                    {
+                        e.foeForced = true;
+                        ++g_foeLog;
+                        logl("NOLA natfoe: HUD forcou hostil copia uid=" + std::to_string(e.h.uid) + " luid=" + std::to_string(e.luid) +
+                             " -> jogador local (id " + std::to_string(g_foePid) + "): alerta + bussola devem aparecer (forcadas=" + std::to_string(g_hsForced) + ")");
+                        break;
+                    }
+            // bit 4: on the first refresh (the enemy relation is written by then) run the HUD's own hostility check once and log it
+            if (r == 0 && s2nmc::foe_probe_now(C.natfoe, first, e.foeProbed) && s2nmc::foe_pid_ok(g_foePid) && g_foeLog < 300)
+            {
+                e.foeProbed = true;
+                ++g_foeLog;
+                char pb[600];
+                s2n_obs_probe((uint32_t)e.luid, g_foePid, pb, sizeof pb);
+                logl("NOLA natfoe: sonda HUD copia uid=" + std::to_string(e.h.uid) + " luid=" + std::to_string(e.luid) + ": " + pb);
+            }
+        }
+        else if (op < 0) foe_drop(e, C.natfoe & 1 ? "host tirou kFoe ha 3 s" : "natfoe bit 1 desligado");
+        int want = s2nmc::foe_rel(C.natfoe, foe || (e.foeOn && now - e.foeSeen < s2nmc::kFoeOff));
+        if (want != e.foeRel && s2nmc::foe_pid_ok(g_foePid))
+        {
+            foe_rel_write(e, want, want ? "host: kFoe" : "kFoe acabou");
+            e.foeRel = want;
+        }
+    }
+    // Once per client tick: a listed luid whose copy is gone, dead or no longer LIVE is taken out of the list.
+    auto foe_sweep() -> void
+    {
+        if (g_hsDet)
+        {
+            double t = now_s();
+            if (t - g_hsLogAt >= 10.0)
+            {
+                g_hsLogAt = t;
+                LONG f = g_hsForced;
+                if (f != g_hsLogged || !g_foeListed.empty())
+                {
+                    g_hsLogged = f;
+                    char b[200];
+                    snprintf(b, sizeof b, "NOLA natfoe: gancho hostilidade HUD %s forced=%ld listadas=%ld frescas=%ld natfoe=%d", g_hsState, (long)f, (long)g_hsN, s2n_obs_fresh_count(), C.natfoe);
+                    logl(b);
+                }
+            }
+            hs_sync();
+        }
+        if (g_foeListed.empty()) return;
+        std::unordered_set<int32_t> live;
+        for (auto& [k, e] : K.E)
+        {
+            if (!e.foeOn) continue;
+            if (s2nmc::foe_keep(e.st == LIVE && e.luid, e.body.get() != nullptr, e.luid ? s2n_obs_native(0, (uint32_t)e.luid, false, nullptr, nullptr) : 2)) live.insert(e.luid);
+            else e.foeOn = false;
+        }
+        for (auto it = g_foeListed.begin(); it != g_foeListed.end();)
+        {
+            if (live.count(*it)) { ++it; continue; }
+            uint32_t pid = 0;
+            int r = s2n_obs_native(-1, (uint32_t)*it, false, &pid, nullptr);
+            (r == 0 || r == 7) ? ++g_foeDel : ++g_foeFail;
+            if (g_foeLog < 300) { ++g_foeLog; logl("NOLA natfoe: luid=" + std::to_string(*it) + " SAI da lista do jogador local (copia solta/morta/sumiu) r=" + std::to_string(r)); }
+            it = g_foeListed.erase(it);
+        }
+        hs_sync();
+    }
+
+    // natshield (#129, client): the host's NPC raised its TelekineticShield (row kShield); the copy gets the same shield class
+    // (by the copy's class: Burer, blind dog, Korshunov, Granit, else the base shield) spawned at its root and attached to it,
+    // removed kShieldOff s after the bit goes away, at once when the copy is released or dies.
+    int g_shOn = 0, g_shOff = 0, g_shFail = 0, g_shLog = 0;
+    auto shield_cls(UObject* a) -> const wchar_t*
+    {
+        std::string n = a ? w2u(a->GetClassPrivate()->GetName()) : std::string();
+        if (n.find("Burer") != std::string::npos) return STR("/Game/GameLite/Blueprints/TelekineticShields/BP_TelekineticShield_Burer.BP_TelekineticShield_Burer_C");
+        if (n.find("BlindDog") != std::string::npos || n.find("Blind_Dog") != std::string::npos) return STR("/Game/GameLite/Blueprints/TelekineticShields/BP_TelekineticShield_BlindDog.BP_TelekineticShield_BlindDog_C");
+        if (n.find("Korshunov") != std::string::npos) return STR("/Game/GameLite/Blueprints/TelekineticShields/BP_TelekineticShield_Korshunov.BP_TelekineticShield_Korshunov_C");
+        if (n.find("Granit") != std::string::npos) return STR("/Game/GameLite/Blueprints/TelekineticShields/BP_TelekineticShield_Granit.BP_TelekineticShield_Granit_C");
+        return STR("/Game/GameLite/Blueprints/TelekineticShields/BP_TelekineticShield.BP_TelekineticShield_C");
+    }
+    auto shield_off(Ent& e, const char* why) -> void
+    {
+        UObject* s = e.shAct.get();
+        e.shAct.reset();
+        if (!s) return;
+        Call c(s, STR("K2_DestroyActor"));
+        c.run();
+        ++g_shOff;
+        if (g_shLog < 200) { ++g_shLog; logl("NOLA natshield: escudo da copia uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") removido (" + why + ")"); }
+    }
+    auto shield_tick(Ent& e, UObject* a, double now) -> void
+    {
+        bool bit = (e.h.fl & 1) && (e.h.fl & s2nmc::kShield);
+        if (bit) e.shSeen = now;
+        int s = s2nmc::shield_edge(C.natshield != 0, bit, e.shAct.get() != nullptr, now - e.shSeen);
+        if (s < 0) { shield_off(e, C.natshield ? "o host desligou o escudo" : "natshield=0"); return; }
+        if (s == 0 || !a) return;
+        if (now - e.shTry < 2.0) return;
+        e.shTry = now;
+        double x, y, z;
+        if (!loc_of(a, x, y, z)) return;
+        const wchar_t* cls = shield_cls(a);
+        UObject* sh = reinterpret_cast<UObject*>(s2x_spawn_actor(cls, x, y, z, 0, yaw_of(a), 0));
+        if (!sh)
+        {
+            ++g_shFail;
+            if (g_shLog < 200) { ++g_shLog; logl("NOLA natshield: escudo da copia uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") NAO criado: classe " + w2u(cls) + " nao carregada ou spawn falhou"); }
+            return;
+        }
+        { Call c(sh, STR("SetOwner")); c.ob(STR("NewOwner"), a); c.run(); }
+        bool att = false;
+        if (UObject* root = c_obj(sh, STR("K2_GetRootComponent")))
+            if (UObject* par = c_obj(a, STR("K2_GetRootComponent")))
+            {
+                Call c(root, STR("K2_AttachToComponent"));
+                c.ob(STR("Parent"), par).i(STR("LocationRule"), 2).i(STR("RotationRule"), 1).i(STR("ScaleRule"), 1).bl(STR("bWeldSimulatedBodies"), false);
+                att = c.run();
+            }
+        e.shAct.set(sh);
+        ++g_shOn;
+        if (g_shLog < 200) { ++g_shLog; logl("NOLA natshield: escudo da copia uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") criado como no host: " + w2u(cls) + " preso=" + (att ? "1" : "0")); }
+    }
+
+    // #74 crash guard: every path that lets a copy go runs this first, in s2nmc::kTearOrder (list entry + relation, then shield), in
+    // the same call that then frees or hides the body; foe_sweep is only the backstop for a body the game took away on its own.
+    auto tear_first(Ent& e, const char* why) -> void
+    {
+        for (auto t : s2nmc::kTearOrder)
+        {
+            if (t == s2nmc::Tear::BodyFree) break;
+            if (t == s2nmc::Tear::ListOut) foe_drop(e, why);
+            else if (t == s2nmc::Tear::ShieldOff) shield_off(e, why);
+        }
     }
 
     auto rm_off(Ent& e, UObject* a, double now, bool force) -> void;
@@ -6797,6 +7522,7 @@ namespace
         e.vend = (e.h.fl & 512) != 0;
         e.catchUp = false; e.lostDead = false; e.latAt = -1; e.ordN = 0;
         e.teleAt = -100; e.teleFail = 0; e.vTalk = false; e.vMm0 = -1; e.vSit = false; e.vSeatAt = -100; e.vChkAt = -100; e.vIcN = 0;
+        e.vAnc = false; e.vAncAt = -100; e.foeOn = false; e.foeAt = e.foeSeen = -100; e.foeRel = 0; e.shSeen = -100;
         e.vOk = e.vend && id_same_local(e, a);
         if (e.farLost) { e.farLost = false; ++g_lsBack; }
         e.mDone[0] = e.mDone[1] = 0; e.eqAt = e.eqChg = -100; e.wpnChk = now + 1.0; e.shAt = now; e.lsDone = -1; e.ows = -1; e.cbPrev = e.h.cb;
@@ -6963,6 +7689,7 @@ namespace
 
     auto release(Ent& e, const char* why, double now) -> void
     {
+        tear_first(e, "copia solta");
         kin_release(e);
         if (e.vMm0 >= 0) vend_seat(e, e.body.get(), false);
         UObject* a = e.body.get();
@@ -7028,6 +7755,50 @@ namespace
         cov_unmark(e);
         e.body.reset(); e.st = NONE; e.shown = false; e.luid = 0;
         e.corpseRestore = {};
+        e.zkd = false; e.zkN = 0; e.zkdAt = e.zkUpAt = -100;
+    }
+
+    // natzfinal client: a LIVE copy of a host zombie that is knocked down (row bit kZKd) is knocked down the same way (body shot,
+    // the game's own fake death) and gets up by itself after ZombieLayingIdleTime like the host one. Returns true while the copy
+    // must not be driven.
+    long g_zkDown = 0, g_zkUp = 0, g_zkResync = 0;
+    auto zk_tick(Ent& e, UObject* a, double now) -> bool
+    {
+        bool rowKd = (e.h.fl & s2nmc::kZKd) != 0;
+        if (!rowKd && !e.zkd) return false;
+        if (rowKd) e.zkUpAt = -100;
+        else if (e.zkUpAt < -50) e.zkUpAt = now;
+        bool al = alive_of(a);
+        s2nmc::ZkAct act = s2nmc::zkd_client(C.natzfinal != 0, rowKd, e.zkd, al, now - e.zkUpAt, al || zomb_of(a));
+        if (act == s2nmc::ZK_HOLD && s2nmc::zk_reknock(al, now - e.zkdAt, e.zkN)) act = s2nmc::ZK_DOWN;
+        char b[300];
+        switch (act)
+        {
+        case s2nmc::ZK_DOWN:
+        {
+            unkillable(e.luid, false);
+            bool head = false;
+            bool shot = kill_gun(a, &head, true);
+            e.zkd = true; e.zkdAt = now; ++e.zkN; ++g_zkDown;
+            snprintf(b, sizeof b, "NOLA natzkd cliente: host uid=%d (_%s) zumbi caido no host -> copia derrubada (tiro no corpo, morte falsa) ok=%d vivo_depois=%d zumbi=%d vez=%d",
+                     e.h.uid, e.h.nm.c_str(), shot ? 1 : 0, alive_of(a) ? 1 : 0, zomb_of(a) ? 1 : 0, e.zkN);
+            logl(b);
+            return true;
+        }
+        case s2nmc::ZK_HOLD: case s2nmc::ZK_WAIT: return true;
+        case s2nmc::ZK_UP:
+            ++g_zkUp;
+            snprintf(b, sizeof b, "NOLA natzkd cliente: host uid=%d (_%s) levantou: copia de pe %.1f s depois do host (caida ha %.1f s)",
+                     e.h.uid, e.h.nm.c_str(), now - e.zkUpAt, now - e.zkdAt);
+            logl(b);
+            e.zkd = false; e.zkN = 0; e.zkUpAt = -100;
+            return false;
+        case s2nmc::ZK_RESYNC:
+            ++g_zkResync;
+            release(e, "natzkd: o zumbi levantou no host e a copia nao levantou (refeita)", now);
+            return true;
+        default: e.zkd = false; return false;
+        }
     }
 
     auto dead_remake(Ent& e, UObject* a, double dch, double now) -> void
@@ -7050,6 +7821,7 @@ namespace
 
     auto dead_out(Ent& e, UObject* a, double now) -> void
     {
+        tear_first(e, "morta no host, copia escondida");
         int how = e.how;
         int32_t lu = e.luid;
         vis_log(e, "dead on the host but still alive here after 2 XKillNpcByUID: hidden and XDestroyModel");
@@ -7242,6 +8014,7 @@ namespace
     }
     auto park_enter(Ent& e, double now) -> void
     {
+        tear_first(e, "copia guardada (natpark)");
         kin_release(e);
         UObject* a = e.body.get();
         if (a && e.frcThr) { if (uint8_t* S = ai_s_of(a)) { thr_mark(S, false); stsrc_clear(e, a, S); wr_u8_seh(S + 0x1ad, 0); } }
@@ -7265,6 +8038,7 @@ namespace
     }
     auto park_out(Ent& e, const char* why, double now) -> void
     {
+        tear_first(e, why);
         UObject* a = e.body.get();
         if (a)
         {
@@ -7370,6 +8144,7 @@ namespace
             if (e.corpseRestore.pending || !s2nmc::hot_dead_hand(true, e.st == DEAD, e.how, a != nullptr)) { ++it; continue; }
             s2nmc::HotDead h;
             h.uid = it->first; h.luid = e.luid; h.idx = e.body.idx; h.serial = e.body.serial; h.raw = reinterpret_cast<uint64_t>(e.body.raw);
+            tear_first(e, "hot reload guarda o corpo");
             v.push_back(h);
             K.own.erase(reinterpret_cast<uintptr_t>(e.body.raw));
             cov_unmark(e);
@@ -7712,6 +8487,16 @@ namespace
             ++e.vNsTry; ++g_vnSpawn;
             ssid = u2w(e.h.nsid);
             if (C.natlog) logl("NOLA natvendnpc: vendedor host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") sem corpo local: copia criada com o NPC " + e.h.nsid + " (dialogo e troca do jogo), tentativa " + std::to_string(e.vNsTry));
+        }
+        else if (!e.h.mut())
+        {
+            std::string zs = s2nmc::zomb_spawn_sid(C.natzfinal != 0, e.h.nsid, e.zsTry);
+            if (!zs.empty())
+            {
+                ++e.zsTry; ++g_zsSpawn;
+                ssid = u2w(zs);
+                logl("NOLA natzfinal: zumbi host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") npc " + e.h.nsid + " sem corpo local: copia criada como zumbi do jogo " + zs + " (cai e levanta como o do host), tentativa " + std::to_string(e.zsTry));
+            }
         }
         K.pending = true;
         K.pend = Pend{};
@@ -8668,12 +9453,40 @@ namespace
         logl(b);
     }
 
+    // natvendanc (#62): live report 2026-11-18 (v1.5.1, Wild Island, emission): the guest's Khors ran off during the upgrade dialog,
+    // the window closed, natsnap put him back and his local AI ran him off again; on the host he stood. A vendor body the local game
+    // owns (soft vendor, or a following vendor let go for a dialog) is put back on the still host vendor's spot and held there with
+    // movement None until the host's vendor moves or the body is the copy's again.
+    int g_vaOn = 0, g_vaSnap = 0, g_vaOut = 0;
+    auto vend_anchor(Ent& e, UObject* a, double now, bool talking, bool moving, double err, double hx, double hy) -> void
+    {
+        int s = s2nmc::vend_anchor(C.natvendanc != 0, e.vend, soft_of(e) || e.vTalk, moving, err, e.vAnc);
+        if (!s) return;
+        if (s < 0)
+        {
+            e.vAnc = false; ++g_vaOut;
+            logl("NOLA natvendanc: vendedor host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") solto da ancora (" +
+                 (moving ? "o vendedor do host andou" : "o corpo voltou a seguir o host / natvendanc=0") + ")");
+            return;
+        }
+        if (s == 2 && now - e.vAncAt < 2.0) return;
+        if (UObject* ctl = obj_at(a, STR("Controller"))) { Call c(ctl, STR("StopMovement")); c.run(); }
+        bool ok = teleport(a, hx, hy, e.h.zg + e.hh, yaw_of(a));
+        e.vAncAt = now; e.teleAt = now;
+        if (s == 1) { e.vAnc = true; ++g_vaOn; } else ++g_vaSnap;
+        char b[360];
+        snprintf(b, sizeof b, "NOLA natvendanc: vendedor host uid=%d (_%s) a IA local levou o corpo %.0f cm do lugar do host parado (%s, conversa=%d): %s ao lugar do host ok=%d, sem andar ate o vendedor do host andar",
+                 e.h.uid, e.h.nm.c_str(), err, soft_of(e) ? "vendedor suave" : "solto para o dialogo", talking ? 1 : 0, s == 1 ? "ancorado e de volta" : "andou de novo: de volta", ok ? 1 : 0);
+        logl(b);
+    }
+
     auto drive(Ent& e, UObject* a, double now, UObject* me, UObject* pup, UObject* tgt) -> void
     {
         bool soft = e.how == 3 && soft_of(e);
         bool mut = e.h.mut();
         bool kin = C.natkin && !soft_of(e);
         if (!soft && !e.vend) rel_zero(e, me, pup, tgt);
+        if (!e.vend) { foe_tick(e, now); shield_tick(e, a, now); }
         double x, y, z;
         if (!loc_of(a, x, y, z)) return;
         double ageRaw = std::max(0.0, now - e.h.recv);
@@ -8731,7 +9544,8 @@ namespace
                 logl(b);
             }
         }
-        vend_seat(e, a, (C.natvendsync & 4) && e.vend && !soft_of(e) && kin && (e.kOn || e.vTalk) && !moving);
+        if (e.vend) vend_anchor(e, a, now, talking, moving, err, hx, hy);
+        vend_seat(e, a, ((C.natvendsync & 4) && e.vend && !soft_of(e) && kin && (e.kOn || e.vTalk) && !moving) || e.vAnc);
         vend_sit(e, a, e.vend && !soft_of(e), talking, now);
         if (soft_of(e) && e.rmPin) { e.rmPin = false; root_lock(e, a, false); }  // natvendsync turned off live: the vendor is soft again
         if (talking) { ++K.vendPause; return; }
@@ -9097,6 +9911,7 @@ namespace
                 double x, y, z;
                 if (!a || !alive_of(a) || (loc_of(a, x, y, z) && pooled(x, y)))
                 {
+                    tear_first(e, "copia guardada sumiu/pool");
                     if (e.body.raw) K.own.erase(reinterpret_cast<uintptr_t>(e.body.raw));
                     cov_unmark(e);
                     e.body.reset(); ++K.parkOut;
@@ -9166,6 +9981,7 @@ namespace
                 { auto ts = Clock::now(); show_if_ready(e, a, now); sec_add(T_LOOK, ts); }
                 if (e.st == LIVE && !(e.h.fl & 1))
                 {
+                    e.zkd = false;
                     unkillable(e.luid, false);
                     bool byGun = kill_copy(g_dc, a, e.luid);
                     if (!e.shown && !e.corpseRestore.pending && !host_hid(e)) { set_hidden(a, false); e.shown = true; }
@@ -9178,6 +9994,7 @@ namespace
                     e.fellLog = !C.natlog || !alive_of(a);
                     if (C.natlog && e.fellLog) { snprintf(b, sizeof b, "NOLA natdeath cliente: host uid=%d caiu wall_ms=%lld apos_ordem=0.000 s", e.h.uid, (long long)wall_ms()); logl(b); }
                 }
+                else if (e.st == LIVE && zk_tick(e, a, now)) {}
                 else if (e.st == LIVE) { auto td = Clock::now(); drive(e, a, now, me, pup, tgt); hp_mirror(e, a); sec_add(T_DRV, td); }
                 else if (e.st == DEAD)
                 {
@@ -9216,6 +10033,10 @@ namespace
             else if (e.st == NONE) try_body(e, it->first, now, busy, me, pup, tgt);
             ++it;
         }
+        foe_sweep();
+        if (g_shOn > g_shOff)
+            for (auto& [k, e] : K.E)
+                if (e.st != LIVE && e.shAct.raw) shield_off(e, "copia nao esta mais viva");
         sec_add(T_LOOP, tp);
         { double ms = (now_s() - now) * 1000; K.cliMs += ms; K.cliMax = std::max(K.cliMax, ms); ++K.cliN; }
         if (now - K.at >= 10)
@@ -9422,12 +10243,12 @@ namespace
                 char b14[200];
                 snprintf(b14, sizeof b14, " | b195 invnull=%d (%s) chamadas=%ld guardado=%ld total=%ld ultimo=+%#llx", C.invnull, g_ivState,
                          (long)g_ivCalls, (long)g_ivGuard, (long)g_ivGuardTot, (unsigned long long)g_ivLastRet);
-                char b16[400];
+                char b16[520];
                 snprintf(b16, sizeof b16, " | b196 natbullet=%d (%s) recebidos=%d novos=%d perdidos=%d disparados=%d projeteis=%ld quadros_replica=%ld impactos=%ld dano_bloqueado=%ld"
-                         " falhou: sem_ent=%d sem_copia=%d sem_comp=%d velhos=%d excecao=%d | idade med=%.0f max=%.0f ms | custo med=%.1f max=%.1f us/quadro",
+                         " falhou: sem_ent=%d sem_copia=%d sem_comp=%d velhos=%d excecao=%d copia_morta=%d | idade med=%.0f max=%.0f ms | custo med=%.1f max=%.1f us/quadro | natzfinal=%d zumbis_cabeca=%ld caidos=%ld levantados=%ld refeitos=%ld",
                          C.natbullet, g_bState, g_bRx, g_bNew, g_bLost, g_bFire, (long)g_bProj, (long)g_bPt, (long)g_bImp, (long)g_bBlk,
-                         g_bNoEnt, g_bNoCopy, g_bNoComp, g_bStale, g_bExc, g_bFire ? g_bAgeSum / g_bFire : -1.0, g_bAgeMax,
-                         g_bFr ? g_bUs / g_bFr : -1.0, g_bUsMax);
+                         g_bNoEnt, g_bNoCopy, g_bNoComp, g_bStale, g_bExc, g_bDeadCopy, g_bFire ? g_bAgeSum / g_bFire : -1.0, g_bAgeMax,
+                         g_bFr ? g_bUs / g_bFr : -1.0, g_bUsMax, C.natzfinal, g_zfCopy, g_zkDown, g_zkUp, g_zkResync);
                 int parked = 0;
                 for (auto& [k, e] : K.E) parked += e.st == PARK;
                 char b17[560];
@@ -9471,7 +10292,7 @@ namespace
             InterlockedExchange(&g_stForced, 0); InterlockedExchange(&g_stSame, 0);
             InterlockedExchange(&g_thKeep, 0); InterlockedExchange(&g_thNat, 0); g_hoSkip = g_ssW = g_ssClr = 0; g_wpSet = g_wpFail = g_wpNoCls = 0; g_faceInit = g_faceRetire = g_faceSkip = g_animLost = 0; g_covW = g_covClr = g_covBad = 0; if (g_cvHits) InterlockedExchange(g_cvHits, 0); g_covMode = g_covModeFail = g_covHold = g_covFar = g_mSync = 0; g_msRate = g_msNext = g_msMis = g_msFail = 0; g_mxWait = g_mxEnd = g_mxOther = g_mxShort = g_mRefresh = g_msKeep = g_msWrap = g_msClamp = 0; g_genRe = g_genOk = g_genFail = g_genHook = g_genDrop = g_genMre = g_msLoop = 0; g_genMsMax = 0;
             InterlockedExchange(&g_ivCalls, 0); InterlockedExchange(&g_ivGuard, 0);
-            g_bRx = g_bNew = g_bLost = g_bNoEnt = g_bFire = g_bNoCopy = g_bNoComp = g_bStale = g_bExc = g_bOffT = 0;
+            g_bRx = g_bNew = g_bLost = g_bNoEnt = g_bFire = g_bNoCopy = g_bNoComp = g_bStale = g_bExc = g_bOffT = g_bDeadCopy = 0;
             InterlockedExchange(&g_bProj, 0); InterlockedExchange(&g_bImp, 0); InterlockedExchange(&g_bBlk, 0); InterlockedExchange(&g_bPt, 0);
             g_bAgeSum = g_bAgeMax = g_bUs = g_bUsMax = 0; g_bFr = 0; bown_prune();
             InterlockedExchange(&g_mpNull, 0); g_mpCopy = g_mpFree = g_maCopy = g_maSkip = 0;
@@ -9581,6 +10402,7 @@ namespace
         g_pollMs += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
         if (client_run(1, part("#NN:"), part("#NL:"), g_poll.meA, g_poll.pupA, g_poll.tgtA, g_poll.busy, 2)) g_poll.lastRun = now;
         try { dmg_client(part("#ND:"), now_s()); } catch (...) { ++g_dcExc; }
+        try { bx_client(part("#NB:"), now_s()); } catch (...) { ++g_dcExc; }
         return true;
     }
     auto kin_frame() -> void
@@ -10214,7 +11036,7 @@ namespace
                   {"natfind", &C.natfind}, {"natpoll", &C.natpoll},
                   {"natkin", &C.natkin}, {"natkring", &C.natkring}, {"natkinauto", &C.natkinauto}, {"natkinreq", &C.natkinreq}, {"natrmoff", &C.natrmoff}, {"natnavw", &C.natnavw},{"natwpnhid", &C.natwpnhid},
                   {"natkinord", &C.natkinord}, {"natkinstop", &C.natkinstop}, {"natkinpin", &C.natkinpin}, {"natwpnguard", &C.natwpnguard},
-                  {"montnull", &C.montnull}, {"natnoatk", &C.natnoatk}, {"natstance", &C.natstance}, {"natthrsrc", &C.natthrsrc}, {"nathol", &C.nathol}, {"natstsrc", &C.natstsrc}, {"natcover", &C.natcover}, {"natmsec", &C.natmsec}, {"natmre", &C.natmre}, {"natgenmre", &C.natgenmre}, {"natmloop", &C.natmloop}, {"natmsecq", &C.natmsecq}, {"natmkeep", &C.natmkeep}, {"natmovl", &C.natmovl}, {"natmshort", &C.natmshort}, {"natmhold", &C.natmhold}, {"natfastreal", &C.natfastreal}, {"natlooksec", &C.natlooksec}, {"natmutlook", &C.natmutlook}, {"natgenmk", &C.natgenmk}, {"natgenmkmax", &C.natgenmkmax}, {"natgen", &C.natgen}, {"natlookst", &C.natlookst}, {"natpark", &C.natpark},
+                  {"montnull", &C.montnull}, {"natnoatk", &C.natnoatk}, {"natstance", &C.natstance}, {"natthrsrc", &C.natthrsrc}, {"nathol", &C.nathol}, {"natstsrc", &C.natstsrc}, {"natcover", &C.natcover}, {"natmsec", &C.natmsec}, {"natmre", &C.natmre}, {"natgenmre", &C.natgenmre}, {"natmloop", &C.natmloop}, {"natmsecq", &C.natmsecq}, {"natmkeep", &C.natmkeep}, {"natmovl", &C.natmovl}, {"natmshort", &C.natmshort}, {"natmhold", &C.natmhold}, {"natfastreal", &C.natfastreal}, {"natlooksec", &C.natlooksec}, {"puplookredo", &C.puplookredo}, {"natmutlook", &C.natmutlook}, {"natgenmk", &C.natgenmk}, {"natgenmkmax", &C.natgenmkmax}, {"natgen", &C.natgen}, {"natlookst", &C.natlookst}, {"natpark", &C.natpark},
                   {"invnull", &C.invnull}, {"natbullet", &C.natbullet}, {"aggrop", &C.aggrop},
                   {"natmut", &C.natmut}, {"natrhost", &C.natrhost}, {"natadopt_kept", &C.natadopt_kept}, {"npcvis", &C.npcvis}, {"natqg", &C.natqg}, {"natfd", &C.natfd}, {"offanim", &C.offanim}, {"offvb", &C.offvb},
                   {"natlegs", &C.natlegs}, {"natmbh", &C.natmbh}, {"natqgsafe", &C.natqgsafe}, {"natlostfix", &C.natlostfix}, {"natlostmax", &C.natlostmax}, {"natgiveup", &C.natgiveup}, {"nateqfix", &C.nateqfix}, {"natfar", &C.natfar}, {"natdeadall", &C.natdeadall}, {"natwhy", &C.natwhy}, {"natfixlook", &C.natfixlook}, {"natfixcreate", &C.natfixcreate}, {"natfdq", &C.natfdq}, {"natvendtest", &C.natvendtest}, {"natvendsync", &C.natvendsync}, {"natpidchk", &C.natpidchk}, {"natvendnpc", &C.natvendnpc}, {"natdeadpos", &C.natdeadpos},
@@ -10529,6 +11351,7 @@ namespace s2nat
     void cfg_deadkeep(int on) { C.natdeadkeep = on ? 1 : 0; }
     void cfg_deadpos(int on) { C.natdeadpos = on ? 1 : 0; }
     void cfg_deadlive(int on) { C.natdeadlive = on ? 1 : 0; }
+    void cfg_zfinal(int on) { C.natzfinal = on ? 1 : 0; }
     void gc_keep(std::vector<uint64_t>& out)
     {
         std::vector<std::pair<bool, uint64_t>> v;
@@ -10546,6 +11369,10 @@ namespace s2nat
     void cfg_vendsync(int on) { C.natvendsync = std::clamp(on, 0, 31); }
     void cfg_pidchk(int on) { C.natpidchk = on ? 1 : 0; }
     void cfg_vendnpc(int on) { C.natvendnpc = on ? 1 : 0; }
+    void cfg_vendanc(int on) { C.natvendanc = on ? 1 : 0; }
+    void cfg_foe(int bits) { C.natfoe = std::clamp(bits, 0, 31); s2n_obs_fresh((C.natfoe & 16) != 0); }
+    void cfg_shield(int on) { C.natshield = on ? 1 : 0; }
+    void cfg_brfx(int v) { C.natbrfx = std::clamp(v, 0, 7); }
     // dev aim (test only, registered in dev builds): point the local controller at the nearest live mutant copy every frame
     double g_aimUntil = 0;
     long g_aimN = 0;
@@ -10607,6 +11434,7 @@ namespace s2nat
     void cfg_looksec(int on) { C.natlooksec = on ? 1 : 0; }
     void cfg_mutlook(int on) { C.natmutlook = on ? 1 : 0; }
     void cfg_genmk(int on) { C.natgenmk = on ? 1 : 0; }
+    void cfg_puplookredo(int on) { C.puplookredo = on ? 1 : 0; }
     void cfg_midsc(int on) { C.natmidsc = on ? 1 : 0; }
     int cfg_lookre()
     {

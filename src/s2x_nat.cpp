@@ -36,6 +36,7 @@ namespace x0::in
         int g_lsc = -1;
         int g_mlk = -1;
         int g_gmk = -1;
+        int g_plr = -1;
         int g_msc = -1;
         int g_lre = -1;
         int g_msec = -1;
@@ -61,6 +62,7 @@ namespace x0::in
         int g_vsync = -1;
         int g_pidc = -1;
         int g_vnpc = -1;
+        int g_vanc = -1, g_foe = -1, g_shld = -1, g_brfx = -1;
         int g_gaitc = -1;
 int g_wpnl = -1;
 int g_kinv = -1;
@@ -76,7 +78,7 @@ double g_kind = -1;
 int g_props = -1;
 int g_dupfix = -1;
 int g_clsbind = -1;
-        int g_ci = -1, g_cs = -1, g_nv = -1, g_qg = -1, g_fd = -1, g_da = -1, g_hk = -1, g_dk = -1, g_dp = -1, g_dl = -1, g_il = -1, g_ck = -1, g_wd = -1, g_rh = -1, g_far = -1;
+        int g_ci = -1, g_cs = -1, g_nv = -1, g_qg = -1, g_fd = -1, g_da = -1, g_hk = -1, g_dk = -1, g_dp = -1, g_dl = -1, g_zf = -1, g_il = -1, g_ck = -1, g_wd = -1, g_rh = -1, g_far = -1;
         double g_farDead = -1;
 
         uint64_t addr(const Ref& r) { return r.valid() ? r.address() : 0; }
@@ -291,6 +293,13 @@ int g_clsbind = -1;
                 s2nat::cfg_genmk(gmk);
                 logf("NOLA natgenmk: natgenmk=%d (1 = parts the client mesh generator did not build, e.g. attaches above the client's mg.MaxAttaches, are created on the copy from the host part list; 0 = old behaviour, they only count as differences)", gmk);
             }
+            int plr = fi("puplookredo", 1) == 1 ? 1 : 0;
+            if (plr != g_plr)
+            {
+                g_plr = plr;
+                s2nat::cfg_puplookredo(plr);
+                logf("NOLA puplookredo: puplookredo=%d (1 = a puppet whose saved look still misses parts after every settle try is dressed again once, #99 black mask; 0 = old behaviour)", plr);
+            }
             int msc = fi("natmidsc", 1) == 1 ? 1 : 0;
             if (msc != g_msc)
             {
@@ -374,14 +383,14 @@ int g_clsbind = -1;
             {
                 g_gaitc = gc;
                 s2nat::cfg_gaitcp(gc);
-                logf("NOLA natgaitcp: natgaitcp=%d (1 = the stock locomotion gait selector exe+0x239895c returns the host gait for adopted copies, so the copy's state tags [rec+0x250] and motion-matching tag follow the host instead of its own idle AI path)", gc);
+                logf("NOLA natgaitcp: natgaitcp=%d (1 = the stock locomotion gait selector exe+0x239cefc returns the host gait for adopted copies, so the copy's state tags [rec+0x250] and motion-matching tag follow the host instead of its own idle AI path)", gc);
             }
             int kv = fi("natloco", 1) == 1 ? 1 : 0;
             if (kv != g_kinv)
             {
                 g_kinv = kv;
                 s2nat::cfg_loco_host(kv);
-                logf("NOLA natloco: natloco=%d (1 = the stock locomotion updater exe+0x2397454 is skipped for kin copies and the motion-matching tag Locomotion.<Relax|Combat>.Default.<Stand|Crouch>.<Idle|Walk|Run|Sprint>, the state tags [rec+0x250] and the speed (PoseSearch block [agent+0xac8]+0x620: +0xb8 tag, +0xc8 speed) come from the host instead of the copy's own AI path, which never exists under natkin)", kv);
+                logf("NOLA natloco: natloco=%d (1 = the stock locomotion updater exe+0x239b9f4 is skipped for kin copies and the motion-matching tag Locomotion.<Relax|Combat>.Default.<Stand|Crouch>.<Idle|Walk|Run|Sprint>, the state tags [rec+0x250] and the speed (PoseSearch block [agent+0xac8]+0x620: +0xb8 tag, +0xc8 speed) come from the host instead of the copy's own AI path, which never exists under natkin)", kv);
             }
             int lp = fi("natlocoprm", 1) == 1 ? 1 : 0;
             if (lp != g_lprm)
@@ -402,7 +411,7 @@ int g_clsbind = -1;
             {
                 g_traj = tj;
                 s2nat::cfg_traj(tj);
-                logf("NOLA nattraj: nattraj=%d (1 = after the stock PoseSearch trajectory builder exe+0x237106c runs on a moving kin copy, the motion-matching query trajectory gets 30 future samples over 1.0 s from the host velocity (the copy has no AI path, so stock builds none) and bForcedIdling is cleared while the host moves; 0 = the copy keeps the stock trajectory with history only)", tj);
+                logf("NOLA nattraj: nattraj=%d (1 = after the stock PoseSearch trajectory builder exe+0x237560c runs on a moving kin copy, the motion-matching query trajectory gets 30 future samples over 1.0 s from the host velocity (the copy has no AI path, so stock builds none) and bForcedIdling is cleared while the host moves; 0 = the copy keeps the stock trajectory with history only)", tj);
             }
             int tjv = fi("nattrajv", 1) == 1 ? 1 : 0;
             if (tjv != g_trajv)
@@ -430,7 +439,7 @@ int g_clsbind = -1;
             {
                 g_cpvel = cpv;
                 s2nat::cfg_cp_vel(cpv);
-                logf("NOLA natcpvel: natcpvel=%d (1 = before the stock PoseSearch trajectory builder exe+0x237106c runs on a kin copy, the velocity it reads ([traj+0x150] = CharacterMovement, +0x12d0, written by FUN_14216c84e from CMC.Velocity, which is 0 on a kinematically placed copy) gets the host velocity, so the current, past and predicted samples carry the host motion for every PoseSearch class; 0 = the builder reads the copy's own zero velocity)", cpv);
+                logf("NOLA natcpvel: natcpvel=%d (1 = before the stock PoseSearch trajectory builder exe+0x237560c runs on a kin copy, the velocity it reads ([traj+0x150] = CharacterMovement, +0x12d0, written by FUN_14216c84e from CMC.Velocity, which is 0 on a kinematically placed copy) gets the host velocity, so the current, past and predicted samples carry the host motion for every PoseSearch class; 0 = the builder reads the copy's own zero velocity)", cpv);
             }
             double kd = fd("natkind", 100.0);
             if (kd != g_kind)
@@ -552,6 +561,13 @@ int g_clsbind = -1;
                 s2nat::cfg_deadlive(dl);
                 logf("NOLA natdeadlive: natdeadlive=%d (1 = on the client a dead local body (same uid or same quest guid) is not the body of a host NPC that is alive on the host: it is hidden and the host NPC gets its copy, so a host NPC whose local twin the client killed (hidnpc) or lost is no longer invisible; 0 = old rule, the dead local body keeps the row and no copy is made)", dl);
             }
+            int zf = fi("natzfinal", 1) == 1 ? 1 : 0;
+            if (zf != g_zf)
+            {
+                g_zf = zf;
+                s2nat::cfg_zfinal(zf);
+                logf("NOLA natzfinal: natzfinal=%d (1 = vanilla zombie rules on every PC: a body-shot zombie the host game only knocks down (fake death) is sent as knocked down, not dead, the client copy is knocked down the same way and gets up with it; only a final death (head shot) is sent as death and the copy is then killed with a head shot so it stays down; dead or knocked-down rows carry no shots; guest head/neck claims on a live or knocked-down zombie are head shots on the host; 0 = old behaviour)", zf);
+            }
             int wd = fi("natwide", 1) == 1 ? 1 : 0;
             if (wd != g_wd)
             {
@@ -602,6 +618,34 @@ int g_clsbind = -1;
                 g_vnpc = vn;
                 s2nat::cfg_vendnpc(vn);
                 logf("NOLA natvendnpc: natvendnpc=%d (1 = a vendor copy with no local body to adopt is spawned from the host row's NPC SID: the game gives it dialog and trade (#124); 0 = Nola_NpcCopy, no talk)", vn);
+            }
+            int va = fi("natvendanc", 1) == 1 ? 1 : 0;
+            if (va != g_vanc)
+            {
+                g_vanc = va;
+                s2nat::cfg_vendanc(va);
+                logf("NOLA natvendanc: natvendanc=%d (#62, client: a vendor body the local game owns (soft vendor, or let go for a dialog) that its local AI walks 3 m off the spot of a still host vendor is put back and held without movement until the host's vendor moves; 0 = off)", va);
+            }
+            int fo = (int)std::clamp<int64_t>(fi("natfoe", 31), 0, 31);
+            if (fo != g_foe)
+            {
+                g_foe = fo;
+                s2nat::cfg_foe(fo);
+                logf("NOLA natfoe: natfoe=%d (#74: host marks NPC rows kFoe = alive, in threat, focused on a player; client bits: 1 = the copy enters the local player's observer list (detected alert + red compass marker), 2 = enemy relation copy<->local player while kFoe (game natives, player uid 0 allowed), 4 = one HUD hostility probe line per listed copy, 8 = HUD hostility detour (collector call only, listed copy vs local player), 16 = keep the listed entry fresh past the 40 s first-seen window; 0 = off)", fo);
+            }
+            int sh = fi("natshield", 1) == 1 ? 1 : 0;
+            if (sh != g_shld)
+            {
+                g_shld = sh;
+                s2nat::cfg_shield(sh);
+                logf("NOLA natshield: natshield=%d (#129: host marks rows whose NPC owns a live TelekineticShield actor; client spawns the same shield class on the copy and removes it when the host's shield goes; 0 = off)", sh);
+            }
+            int bx = (int)std::clamp<int64_t>(fi("natbrfx", 7), 0, 7);
+            if (bx != g_brfx)
+            {
+                g_brfx = bx;
+                s2nat::cfg_brfx(bx);
+                logf("NOLA natbrfx: natbrfx=%d (#129: Burer telekinesis on a joiner. Host relays the DragWeapon / KnockDown effects that land on a joiner's target or puppet; the joiner replays them on its own player. Bits: 1 = disarm, 2 = knockdown/push, 4 = a Burer's hit on the puppet (thrown object) is sent like a hit on the target; 0 = off)", bx);
             }
             int rh = fi("natrhost", 1) == 1 ? 1 : 0;
             if (rh != g_rh)

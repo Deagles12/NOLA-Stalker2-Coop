@@ -135,10 +135,29 @@ std::vector<s2x_is::Inst> dNew(Obj pw, const DClaim& C, bool& ok)
 
 bool dFar(Obj o, V3& q) { return E().loc(o, q) && std::fabs(q.x) + std::fabs(q.y) > 1000; }
 double dDist(const V3& a, const V3& b) { return std::sqrt(sq(a.x - b.x) + sq(a.y - b.y) + sq(a.z - b.z)); }
+// One held copy is the backpack count plus one per gear slot of that sid. Worn items are absent from
+// GetItemsCountInInventory, and a move from a slot into the bag does not change this total, so it is not a second drop.
+bool dWornRead(Obj pw, s2m_worn::Worn& w)
+{
+    w.clear();
+    std::string s;
+    if (!VAL(pw) || !E().worn(pw, s)) return false;
+    w = s2m_worn::parse(s);
+    return true;
+}
+long long dWornN(const s2m_worn::Worn& w, const std::string& sid)
+{
+    long long n = 0;
+    for (auto& kv : w) if (kv.second == sid) ++n;
+    return n;
+}
 bool dCount(Obj pw, const std::string& sid, long long& n)
 {
     n = 0;
-    return VAL(pw) && E().invReadable(pw) && E().count(pw, sid, n);
+    if (!VAL(pw) || !E().invReadable(pw) || !E().count(pw, sid, n)) return false;
+    s2m_worn::Worn w;
+    if (dWornRead(pw, w)) n += dWornN(w, sid);
+    return true;
 }
 const DEnt* dEnt(const std::string& id)
 {
@@ -292,7 +311,11 @@ void dropScan(Obj pw, double now)
         if (now - D.baseAt >= F("idropbase", 1.5))
         {
             D.baseAt = now;
-            for (auto& kv : countAll(pw))
+            Counts hold = countAll(pw);
+            s2m_worn::Worn wornNow;
+            if (dWornRead(pw, wornNow))
+                for (auto& kv : wornNow) if (!kv.second.empty()) hold[kv.second] += 1;
+            for (auto& kv : hold)
             {
                 long long& b = D.base[kv.first];
                 if (kv.second > b) b = kv.second;
@@ -652,6 +675,7 @@ void dropClaim(DLoc& L, double now)
         dCount(E().pawn(), L.sid, pc);
         C.peak = std::max(C.base, pc);
     }
+    C.slots = L.slots;
     if (HOST())
     {
         bool had = false;
@@ -1068,6 +1092,29 @@ std::vector<DClaim*> dGroup(DClaim& C, bool& pend, double now)
     }
     return g;
 }
+// A lost pickup that landed in a gear slot is not in the backpack. Move those new slots into the bag
+// first; the backpack remove then deletes them. Slots already worn before the pickup stay on.
+long long dOffNew(Obj pw, const std::string& sid, long long n, const std::set<int>& before)
+{
+    if (n <= 0 || !VAL(pw)) return 0;
+    s2m_worn::Worn w;
+    if (!dWornRead(pw, w)) return 0;
+    long long k = 0;
+    for (auto& kv : w)
+    {
+        if (k >= n) break;
+        if (kv.second != sid || before.count(kv.first)) continue;
+        std::string err;
+        if (!E().unequip(pw, kv.first, err))
+        {
+            LOG(sf("NOLA idrop: %s stays in slot %d, unequip failed%s", sid.c_str(), kv.first, err.empty() ? "" : (": " + err).c_str()));
+            continue;
+        }
+        LOG(sf("NOLA idrop: %s taken off slot %d for the take-back", sid.c_str(), kv.first));
+        ++k;
+    }
+    return k;
+}
 void dResolve(DClaim& C, int me, double now)
 {
     if (C.verdict != 0) return;
@@ -1151,6 +1198,7 @@ void dropSettle(Obj pw, double now)
             else if (got > n)
             {
                 long long rmn = std::max(0LL, got - n - gone);
+                dOffNew(pw, C.sid, rmn, C.slots);
                 long long k = 0;
                 if (iso && rmn > 0)
                 {
@@ -1183,6 +1231,7 @@ void dropSettle(Obj pw, double now)
             long long tk = std::max(0LL, got - gone);
             if (tk > 0)
             {
+                dOffNew(pw, C.sid, tk, C.slots);
                 long long k = 0;
                 if (iso)
                 {
@@ -1278,6 +1327,14 @@ void dropTick()
         for (auto& C : D.cl) if (!C.done && C.sid == s && c > C.peak) C.peak = c;
     }
     D.tb = tb;
+    s2m_worn::Worn wornNow;
+    if (dWornRead(pw, wornNow))
+        for (auto& L : D.loc)
+        {
+            if (!L.o) continue;
+            L.slots.clear();
+            for (auto& kv : wornNow) if (kv.second == L.sid) L.slots.insert(kv.first);
+        }
     D.tbi.clear();
     if (isOn() && !want.empty())
     {

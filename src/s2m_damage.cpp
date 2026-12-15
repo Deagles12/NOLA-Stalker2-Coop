@@ -5,6 +5,7 @@
 #include "s2m_hitshield.h"
 #include "s2m_bodies.h"
 #include "s2m_lock.h"
+#include "s2m_psyguard_logic.h"
 #include "s2m_text.h"
 #include "s2x_ui.h"
 #include "s2n_rel_core.inc"
@@ -21,6 +22,8 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+extern "C" int s2n_nat_ds_src(int src, long long* n, double* sum);
 
 namespace s2m::damage
 {
@@ -39,7 +42,7 @@ namespace s2m::damage
             F_revivesecs("revivesecs"), F_downgod("downgod"), F_downdie("downdie"), F_reviveitem("reviveitem"), F_reviveheal("reviveheal"), F_bothdie("bothdie"), F_lifegod("lifegod"), F_bothdown("bothdown"), F_dieload("dieload"), F_tgtsafe("tgtsafe"), F_tgtdiag("tgtdiag"), F_shotdetect("shotdetect"), F_shotdmg("shotdmg"),
             F_shotlag("shotlag"), F_shotpad("shotpad"), F_shotbone("shotbone"), F_shotattr("shotattr"), F_repsync("repsync"), F_repfoe("repfoe"), F_repecho("repecho"),
             F_repechocd("repechocd"), F_relfoe("relfoe"), F_relmir("relmir"), F_relmirs("relmirs"), F_relmirr("relmirr"), F_relmirtol("relmirtol"), F_downnoweap("downnoweap"), F_revnobag("revnobag"), F_downcam("downcam"), F_downhands("downhands"), F_downhold("downhold"), F_downfx("downfx"),
-            F_friendlyfire("friendlyfire"), F_revwait("revwait"), F_revreach("revreach"), F_downshield("downshield"), F_revgrace("revgrace"), F_ffscale("ffscale"), F_ffswallow("ffswallow"), F_meleesync("meleesync"), F_deathneutral("deathneutral"), F_testgod("testgod"), F_shotclaim("shotclaim"), F_downdot("downdot"), F_revimm("revimm");
+            F_friendlyfire("friendlyfire"), F_revwait("revwait"), F_revreach("revreach"), F_downshield("downshield"), F_revgrace("revgrace"), F_ffscale("ffscale"), F_ffswallow("ffswallow"), F_meleesync("meleesync"), F_deathneutral("deathneutral"), F_testgod("testgod"), F_shotclaim("shotclaim"), F_downdot("downdot"), F_revimm("revimm"), F_psyguard("psyguard"), F_psyguardsec("psyguardsec"), F_natzfinal("natzfinal");
 
         std::string fmt(const char* f, ...)
         {
@@ -835,6 +838,24 @@ namespace s2m::damage
             return 1;
         }
 
+        // natzfinal (#104): a zombie the game only knocked down (fake death: not alive, IsZombie still set, it gets up after 6 s)
+        // still takes the guest's shot, as it takes the host's own: a head shot on it is the zombie's final death (FUN_140c4c814).
+        // The ray must pass within 3 m of the actor before IsZombie is asked, so corpses cost no call per shot.
+        bool zomb_down(const Ref& o, double ox, double oy, double oz, double dx, double dy, double dz)
+        {
+            if (F_natzfinal.i() != 1) return false;
+            Vec3 q;
+            if (!loc_of(o, q)) return false;
+            double t = (q.x - ox) * dx + (q.y - oy) * dy + (q.z - oz) * dz;
+            if (t <= 0 || t > 30000) return false;
+            double ex = ox + dx * t - q.x, ey = oy + dy * t - q.y, ez = oz + dz * t - q.z;
+            if (ex * ex + ey * ey + ez * ez > 300.0 * 300.0) return false;
+            return x0::call_b(o, L"IsZombie", false);
+        }
+
+        bool zomb_down(const Ref& o) { return F_natzfinal.i() == 1 && x0::call_b(o, L"IsZombie", false); }
+        int g_zfHead = 0;
+
         bool shot_ray_hit(const Ref& o, double ox, double oy, double oz, double dx, double dy, double dz, double& bt, double& bh)
         {
             Vec3 q;
@@ -1156,7 +1177,8 @@ namespace s2m::damage
             for (const Ref& o : x0::all_of(L"Pawn"))
             {
                 if (!o.valid() || o.same(pawn) || (body.valid() && o.same(body)) || (body2.valid() && o.same(body2)) || (multi() && m01::is_m1_body(o))) continue;
-                if (!contains(x0::full_name(o), "BP_AI_") || !alive_of(o)) continue;
+                if (!contains(x0::full_name(o), "BP_AI_")) continue;
+                if (!alive_of(o) && !zomb_down(o, ox, oy, oz, dx, dy, dz)) continue;
                 n++;
                 if (lag)
                 {
@@ -1210,11 +1232,17 @@ namespace s2m::damage
                 if (bh > 60) coef = 6.0;
                 else if (bh < -10) { coef = 0.7; bone = L"jnt_l_leg"; }
                 dmg = dmg * fall * coef * (v.size() >= 13 ? v[12] : 1.0);
+                // natzfinal (#104): ReceiveDamageStruct drops BriefDamageData.BoneHit (FUN_146c4e86e zeroes the internal bone), so a
+                // Bullet (source 2) is always a body hit for the kill reason (1 = zombie knockdown, it gets up 6 s later). A guest head
+                // shot on a zombie uses source Knife (11): kill reason 14, in the final mask 0x8e20c, so it dies for good like a vanilla
+                // head shot, and finishes one that lies knocked down.
+                int src = (bh > 60 && zomb_down(best)) ? 11 : 2;
+                if (src == 11) { ++g_zfHead; x0::logf("NOLA natzfinal host: tiro na cabeca do guest em zumbi %s -> dano fonte Knife (morte final, nao derrubada) #%d", sid.c_str(), g_zfHead); }
                 int64_t uid = 0;
                 bool hasUid = pick_attacker(pawn, best, dmg, h0, uid);
                 if (hasUid)
                 {
-                    okD = brief_damage(best, dmg, ap, bone, true, uid);
+                    okD = brief_damage(best, dmg, ap, bone, true, uid, 6, src);
                     if (okD)
                     {
                         AT.ok++;
@@ -1226,7 +1254,7 @@ namespace s2m::damage
                         if (AT.fail <= 3) x0::log("NOLA shotattr: AttackerUID recusado, chamada antiga: chamada recusada");
                     }
                 }
-                if (!hasUid || !okD) okD = brief_damage(best, dmg, ap, bone, false, 0);
+                if (!hasUid || !okD) okD = brief_damage(best, dmg, ap, bone, false, 0, 6, src);
             }
             else okD = plain_damage(best, dmg, bone);
             h1 = hp_of(best, -1);
@@ -2484,10 +2512,223 @@ namespace s2m::damage
                      by.c_str());
         }
 
+        // ---- psyguard (#64): a psy field effect left on the player after leaving the field, a revive or a teleport ----
+        struct PsyG
+        {
+            psyg::Guard g;
+            Ref pawn;
+            double at = 0, sumAt = 0;
+            int stale = 0, resets = 0, removed = 0;
+            double maxPsy = 0;
+        } PG;
+
+        bool psy_on() { return F_psyguard.i() == 1 && peer_in(); }
+
+        double psy_bar(const Ref& pw) { return x0::call_d(pw, L"GetCurrentPsyPoints", -1); }
+
+        bool psy_set(const Ref& pw, double v)
+        {
+            Call c(pw, L"SetCurrentPsyPoints");
+            c.f(L"PsyPoints", (float)v);
+            return c.run();
+        }
+
+        // Psy sources that hold the local pawn now: a PsyVolumeComponent whose engine overlap list has the pawn (stock begin/end
+        // overlap applies/removes the field effect), or a PSYAnomaly sphere (Radius 300 x scale) with a 3 m margin.
+        int psy_sources(const Ref& pw, std::string& what)
+        {
+            int n = 0;
+            for (const Ref& c : x0::all_of(L"PsyVolumeComponent", 2.0))
+            {
+                Call k(c, L"IsOverlappingActor");
+                k.o(L"Other", pw);
+                if (k.run() && k.rb())
+                {
+                    if (!n) what = x0::obj_name(c);
+                    ++n;
+                }
+            }
+            Vec3 p;
+            if (!loc_of(pw, p)) return n;
+            for (const Ref& a : x0::all_of(L"PSYAnomaly", 2.0))
+            {
+                Vec3 q, s{1, 1, 1};
+                if (!loc_of(a, q)) continue;
+                x0::call_v(a, L"GetActorScale3D", s);
+                double r = 300.0 * std::max(std::fabs(s.x), std::fabs(s.y)) + 300.0;
+                double dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z;
+                if (dx * dx + dy * dy + dz * dz > r * r) continue;
+                if (!n) what = x0::obj_name(a);
+                ++n;
+            }
+            return n;
+        }
+
+        // psy phantoms (PsyPhantomComponent owners) within r cm: diagnostics only
+        int psy_phantoms(const Ref& pw, double r)
+        {
+            Vec3 p;
+            if (!loc_of(pw, p)) return -1;
+            int n = 0;
+            for (const Ref& c : x0::all_of(L"PsyPhantomComponent", 2.0))
+            {
+                Ref o = x0::call_o(c, L"GetOwner");
+                Vec3 q;
+                if (!o || !loc_of(o, q)) continue;
+                if ((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y) + (q.z - p.z) * (q.z - p.z) <= r * r) ++n;
+            }
+            return n;
+        }
+
+        // a live psy mutant (Controller aura PSYPointsControllerAuraEffect, Faust) within r cm feeds the bar on its own: never
+        // reset the bar against it
+        std::string psy_mutant(const Ref& pw, double r)
+        {
+            Vec3 p;
+            if (!loc_of(pw, p)) return {};
+            for (const Ref& o : x0::all_of(L"Pawn", 2.0))
+            {
+                if (o.same(pw)) continue;
+                std::string c = x0::class_name(o);
+                if (c.find("Controller") == std::string::npos && c.find("Faust") == std::string::npos) continue;
+                Vec3 q;
+                if (!alive_of(o) || !loc_of(o, q)) continue;
+                if ((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y) + (q.z - p.z) * (q.z - p.z) <= r * r) return c;
+            }
+            return {};
+        }
+
+        int psy_clear_fx()
+        {
+            int ok = 0;
+            for (const wchar_t* sid : psyg::kFieldFx)
+                if (player_fx(false, sid)) ++ok;
+            PG.removed += ok;
+            return ok;
+        }
+
+        // Revive: the stock bar would only reset on a reload. Start it from 0 (PsyMechanics stops: psy screen, no-sleep, phantom
+        // spawner) and, away from every psy source, take off a field effect the downed/moved player kept.
+        void psy_revive(const Ref& pw)
+        {
+            if (!psy_on() || !pw) return;
+            double v = psy_bar(pw);
+            PG.g = psyg::Guard{};
+            PG.pawn = pw;
+            if (v <= 0.5) return;  // empty bar: no psy screen to end; a left-behind field effect is the watchdog's job
+            std::string what;
+            int src = psy_sources(pw, what);
+            int fx = src == 0 ? psy_clear_fx() : 0;
+            double to = psyg::revive_bar(v);
+            bool ok = psy_set(pw, to);
+            x0::logf("NOLA PSY: revive: psy bar %.1f -> %.1f ok=%s, psy sources holding me %d%s%s, field effects taken off %d",
+                     v, to, tf(ok), src, src ? " (" : "", src ? (what + ", field effects kept)").c_str() : "", fx);
+        }
+
+        void psy_tick()
+        {
+            double now = x0::now();
+            if (now - PG.at < 1.0) return;
+            PG.at = now;
+            if (!psy_on()) return;
+            Ref pw = local_pawn();
+            if (!pw || !alive_of(pw)) return;
+            if (!pw.same(PG.pawn))
+            {
+                PG.g = psyg::Guard{};
+                PG.pawn = pw;
+            }
+            double v = psy_bar(pw);
+            if (v < 0) return;
+            if (v > PG.maxPsy) PG.maxPsy = v;
+            std::string what;
+            int src = psy_sources(pw, what);
+            psyg::Verdict vd = psyg::step(PG.g, now, src > 0, v, std::max(2.0, F_psyguardsec.d()));
+            if (vd == psyg::Verdict::Stale)
+            {
+                PG.stale++;
+                int fx = psy_clear_fx();
+                bool reset = false, ok = false;
+                std::string mut = PG.g.streak >= 2 ? psy_mutant(pw, 6000) : std::string();
+                if (!mut.empty()) x0::logf("NOLA PSY: bar %.1f still not falling but %s is alive within 60 m: bar left to the game", v, mut.c_str());
+                else if (PG.g.streak >= 2)
+                {
+                    // the field effects are gone and the bar still does not fall: the bar itself is stuck (no source keeps it)
+                    reset = true;
+                    ok = psy_set(pw, 0);
+                    PG.resets++;
+                    PG.g = psyg::Guard{};
+                    PG.pawn = pw;
+                }
+                x0::logf("NOLA PSY: stuck: psy bar %.1f not falling for %.0f s with no psy source holding me (phantoms within 30 m: %d): "
+                         "%d field effects taken off%s",
+                         v, std::max(2.0, F_psyguardsec.d()), psy_phantoms(pw, 3000), fx, reset ? (ok ? ", bar reset to 0 (second time)" : ", bar reset FAILED") : "");
+            }
+            if (v > 0.5 && now - PG.sumAt >= 10)
+            {
+                PG.sumAt = now;
+                x0::logf("NOLA PSY 10 s: bar %.1f (max %.1f) psy sources holding me %d%s%s phantoms within 30 m %d | stuck %d, bar resets %d, field effects taken off %d",
+                         v, PG.maxPsy, src, src ? " " : "", src ? what.c_str() : "", psy_phantoms(pw, 3000), PG.stale, PG.resets, PG.removed);
+                PG.maxPsy = 0;
+            }
+        }
+
+        // ---- #78 radiation diagnostics: what the radiation field does to me, every 10 s while it does something ----
+        // host and joiner print the same line, so a side-by-side at one spot (Slag Heap) shows which part differs: the
+        // environment value the field writes (GetCurrentEnvironmentRadiationValue), the bar (GetRadiation) or the damage hits
+        // that reach the damage entry (type 4 / source 17).
+        struct RadD
+        {
+            double at = -1, bar = -1, last = 0;
+            long long n = 0;
+            double sum = 0, envMax = -1, barMax = -1;  // -1 = getter unreadable
+            int samples = 0, envSamples = 0;
+        } RD;
+
+        void rad_tick()
+        {
+            double now = x0::now();
+            if (now - RD.last < 1.0) return;
+            RD.last = now;
+            if (!peer_in()) { RD = RadD{}; RD.last = now; return; }
+            Ref pw = local_pawn();
+            if (!pw || !alive_of(pw)) return;
+            double env = x0::call_d(pw, L"GetCurrentEnvironmentRadiationValue", -1);
+            double bar = x0::call_d(pw, L"GetRadiation", -1);
+            RD.samples++;
+            if (env > 0) RD.envSamples++;
+            RD.envMax = std::max(RD.envMax, env);
+            RD.barMax = std::max(RD.barMax, bar);
+            if (RD.at < 0)
+            {
+                RD.at = now;
+                RD.bar = bar;
+                s2n_nat_ds_src(17, &RD.n, &RD.sum);
+                return;
+            }
+            if (now - RD.at < 10) return;
+            long long n = 0;
+            double sum = 0;
+            bool hits = s2n_nat_ds_src(17, &n, &sum) != 0;
+            bool busy = RD.envMax > 0 || (bar >= 0 && RD.bar >= 0 && std::fabs(bar - RD.bar) > 0.01) || (hits && n > RD.n);
+            if (busy)
+                x0::logf("NOLA RAD 10 s: environment radiation max %.3f (in the field %d/%d samples), bar %.2f -> %.2f (max %.2f), radiation hits %s%lld dmg %.2f | "
+                         "revimm %s, lifegod %s",
+                         RD.envMax, RD.envSamples, RD.samples, RD.bar, bar, RD.barMax, hits ? "" : "(counter off) ", hits ? n - RD.n : 0LL,
+                         hits ? sum - RD.sum : 0.0, IM.on ? "ON" : "off", F_lifegod.i() ? "on" : "off");
+            RD.at = now;
+            RD.bar = bar;
+            RD.n = n;
+            RD.sum = sum;
+            RD.envMax = RD.barMax = -1;
+            RD.samples = RD.envSamples = 0;
+        }
+
         void imm_start(const Ref& pw, double now)
         {
             LF.shieldUntil = now + F_revgrace.d();
             imm_stop("new revive");
+            psy_revive(pw);
             double secs = F_revimm.d();
             if (secs <= 0) return;
             imm_load();
@@ -3622,7 +3863,9 @@ namespace s2m::damage
         double sc_height(const Ref& npc, const std::string& bone)
         {
             if (!contains(x0::full_name(npc), "BP_AI_Human")) return 0;
-            if (bone == "jnt_head") return 61;
+            // #104: the host ray (shot_mesh) takes head and neck bones as a head shot; a claim from the guest's copy did only for
+            // jnt_head, so a joiner bullet in the neck (log: bone=jnt_neck) was a body hit and a zombie only fell down for 6 s
+            if (contains(bone, "head") || (F_natzfinal.i() == 1 && contains(bone, "neck"))) return 61;
             if (contains(bone, "leg") || contains(bone, "foot")) return -11;
             return 0;
         }
@@ -3637,7 +3880,7 @@ namespace s2m::damage
                 sc_refuse("not a host NPC", v, c.uid);
                 return 1;
             }
-            if (!alive_of(npc)) { sc_refuse("npc dead", v, c.uid); return 1; }
+            if (!alive_of(npc) && !zomb_down(npc)) { sc_refuse("npc dead", v, c.uid); return 1; }
             if (g_links.shot_deny ? g_links.shot_deny(npc) : s2m_lock::shot_deny(npc)) { sc_refuse("npc protected", v, c.uid); return 1; }
             for (auto it = S.hit.begin(); it != S.hit.end(); ++it)
                 if (it->npc.same(npc))
@@ -4082,7 +4325,7 @@ X0_MODULE(damage)
     x0::own_tag(x0::Mod::damage, "@shots", [] { return shots_field(); });
     x0::hook(x0::Mod::damage, L"/Script/Stalker2.ItemAppearanceComponent:OnShotSoundStart", false, [](const x0::Ref& self) { on_shot_sound(self); });
     x0::every(x0::Mod::damage, "testGod", x0::Rate::t100, [] { testgod_tick(); god_keep(); });
-    x0::every(x0::Mod::damage, "lifeGuard", x0::Rate::t100, [] { life_guard(); imm_tick(); rescue_tick(); noweap_tick(); downview_tick(); });
+    x0::every(x0::Mod::damage, "lifeGuard", x0::Rate::t100, [] { life_guard(); imm_tick(); psy_tick(); rad_tick(); rescue_tick(); noweap_tick(); downview_tick(); });
     x0::every(x0::Mod::damage, "revive", x0::Rate::t100, [] { rv_tick(); nobag_tick(); });
     x0::every(x0::Mod::damage, "dmgIn", x0::Rate::t100, [] { dmg_in(); });
     x0::every(x0::Mod::damage, "ff", x0::Rate::t100, [] { ff_tick(); });

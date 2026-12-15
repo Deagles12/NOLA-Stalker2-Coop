@@ -10,10 +10,10 @@ namespace s2m_oodle
 {
     namespace
     {
-        constexpr uintptr_t kDec = 0x20b8c87;
-        constexpr uintptr_t kInit = 0x31be684;
-        constexpr uintptr_t kEnc = 0x31be6ec;
-        constexpr uintptr_t kBound = 0x2689f00;
+        constexpr uintptr_t kDec = 0x20bd227;
+        constexpr uintptr_t kInit = 0x31c2c24;
+        constexpr uintptr_t kEnc = 0x31c2c8c;
+        constexpr uintptr_t kBound = 0x268e4a0;
         constexpr uint8_t kKraken = 8;
         constexpr uint8_t kCompressor = 3;
         constexpr int8_t kLevel = 3;

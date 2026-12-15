@@ -4,6 +4,7 @@
 #include <string>
 #include <Windows.h>
 #include "s2n_peframe.h"
+#include "s2n_rel_core.inc"
 #include <LuaMadeSimple/LuaMadeSimple.hpp>
 #include <Unreal/FMemory.hpp>
 
@@ -35,7 +36,7 @@ namespace
         {0x1af, {0x0F,0xB6,0x81,0x60,0x01,0x00,0x00,0x48,0x8D,0x15}, 10},
         {0x1bd, {0xFF,0x14,0xC2}, 3},
     };
-    constexpr uint32_t kImplRva = 0x6bbadfa;
+    constexpr uint32_t kImplRva = 0x6bbf394;
     constexpr uint32_t kFeatOff = 0x2a0;
 
     constexpr size_t kCompMembers = 0x80;
@@ -455,6 +456,273 @@ int s2n_goal_snap(uint32_t uid, char* out, int n)
     GoalSnap s;
     int e = snap_seh(uid, s);
     snprintf(out, (size_t)n, "goal_has=%d goal_tipo=%d goal_memb=%d e=%d", s.has, s.type, s.gmemb, e);
+    return e;
+}
+
+// natfoe (#74): the local player's observer list. Every agent slot (0x700 bytes, slot_of) holds at +0x6c0 a component whose TArray at
+// +0x18 (num +0x20, max +0x24) lists the agents that perceive this one, 0x24 bytes each: +0 observer uid, +4 detection 0..1,
+// +0xc noticed, +0xd / +0xe held flags, +0x18 last seen (+0x1c set), +0x20 first seen. The ThreatIndicator tick (exe+0x692d3a ->
+// exe+0x693a98 -> exe+0x693e2e) and the compass (exe+0xe44e3c, exe+0xe6928e) read the local player's list; the NPC perception
+// fills it with exe+0x7ef222 (add or refresh, detection 1.0) / exe+0xa4f4f4 (add with a detection value) and marks noticed with
+// exe+0xa4df78. Offsets from the 26123434 decompile (b_0007e.c:11161, b_000a4.c:8712, b_00069.c:2566); prologues are checked
+// before use and an AOB search runs when the RVA does not match.
+namespace
+{
+    struct ObsN { bool tried = false, ok = false; std::string why; uint32_t* playerId = nullptr; void (*add)(void*, int) = nullptr; void (*notice)(void*, int) = nullptr; } O;
+    const uint8_t kObsAdd[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x0F, 0x29, 0x74, 0x24, 0x20, 0x89, 0xD6, 0x48, 0x89, 0xCB, 0x48, 0x8B, 0x41, 0x18, 0x48, 0x63, 0x79, 0x20};
+    const uint8_t kObsNotice[] = {0x4C, 0x63, 0x41, 0x20, 0x4D, 0x85, 0xC0, 0x74, 0x25, 0x48, 0x8B, 0x41, 0x18, 0x49, 0xC1, 0xE0, 0x02, 0x4B, 0x8D, 0x0C, 0xC0, 0x39, 0x10,
+                                  0x74, 0x0C, 0x48, 0x83, 0xC0, 0x24, 0x48, 0x83, 0xC1, 0xDC, 0x75, 0xF2, 0xEB, 0x09, 0x48, 0x85, 0xC0, 0x74, 0x04, 0xC6, 0x40, 0x0C, 0x01, 0xC3};
+    const uint8_t kObsPid[] = {0xB8, 0xFF, 0xFF, 0xFF, 0x07, 0x23, 0x05};          // exe+0x693a98 +0x38: and eax,[player id]
+    const uint8_t kObsComp[] = {0x48, 0x8B, 0x8C, 0x01, 0xC0, 0x06, 0x00, 0x00};   // +0x5e: mov rcx,[rcx+rax+0x6c0]
+    constexpr uint32_t kObsAddRva = 0x7ef222, kObsNoticeRva = 0xa4df78, kObsListRva = 0x693a98;
+    constexpr size_t kObsSlot = 0x6c0, kObsEnt = 0x24;
+
+    auto bytes_at(const uint8_t* p, const uint8_t* b, size_t n) -> bool
+    {
+        __try { return std::memcmp(p, b, n) == 0; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    auto find_text(const uint8_t* b, size_t n) -> uint8_t*
+    {
+        uint8_t* lo; size_t sz;
+        if (!text_range(lo, sz)) return nullptr;
+        for (size_t i = 0; i + n < sz; ++i)
+            if (lo[i] == b[0] && std::memcmp(lo + i, b, n) == 0) return lo + i;
+        return nullptr;
+    }
+    auto obs_resolve() -> bool
+    {
+        if (O.tried) return O.ok;
+        O.tried = true;
+        if (!resolve()) { O.why = "s2n_ai sem storage: " + N.why; return false; }
+        auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+        uint8_t* a = base + kObsAddRva;
+        uint8_t* nt = base + kObsNoticeRva;
+        uint8_t* l = base + kObsListRva;
+        std::string via = "rva";
+        if (!bytes_at(a, kObsAdd, sizeof kObsAdd)) { a = find_text(kObsAdd, sizeof kObsAdd); via = "aob"; }
+        if (!bytes_at(nt, kObsNotice, sizeof kObsNotice)) { nt = find_text(kObsNotice, sizeof kObsNotice); via = "aob"; }
+        if (!bytes_at(l + 0x38, kObsPid, sizeof kObsPid) || !bytes_at(l + 0x5e, kObsComp, sizeof kObsComp)) l = nullptr;
+        if (!a || !nt || !l) { O.why = std::string("assinatura nao confere:") + (a ? "" : " add") + (nt ? "" : " notice") + (l ? "" : " lista/jogador"); return false; }
+        O.add = reinterpret_cast<void (*)(void*, int)>(a);
+        O.notice = reinterpret_cast<void (*)(void*, int)>(nt);
+        O.playerId = reinterpret_cast<uint32_t*>(l + 0x43 + *reinterpret_cast<int32_t*>(l + 0x3f));
+        char b[160];
+        snprintf(b, sizeof b, "via=%s add=+%#llx notice=+%#llx jogador=+%#llx", via.c_str(), (unsigned long long)(a - base), (unsigned long long)(nt - base),
+                 (unsigned long long)(reinterpret_cast<uint8_t*>(O.playerId) - base));
+        O.why = b;
+        O.ok = true;
+        return true;
+    }
+    auto obs_comp_seh(uint32_t pid, uint8_t*& comp) -> int
+    {
+        __try
+        {
+            uint8_t* slot = slot_of(pid);
+            if (!slot) return 2;
+            comp = *reinterpret_cast<uint8_t**>(slot + kObsSlot);
+            if (!comp) return 3;
+            int n = *reinterpret_cast<int32_t*>(comp + 0x20), mx = *reinterpret_cast<int32_t*>(comp + 0x24);
+            if (n < 0 || mx < n || n > 4096) return 4;
+            return 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 9; }
+    }
+    // The collector FUN_140693e2e keeps an entry only while +0xd / +0xe is set or now <= first seen (+0x20) + DAT_149ede60c (40.0 s
+    // in the exe); the add FUN_1407ef222 writes +0x20 only for a new entry, so a copy listed for 40 s dropped out of the HUD although
+    // the host still had it in threat. fresh = also write first seen = now (the add's own clock, DAT_14a2c85a8 +0xa0 as float).
+    auto obs_add_seh(uint8_t* comp, uint32_t npc, bool notice, bool fresh, float now) -> int
+    {
+        __try
+        {
+            O.add(comp, (int)npc);
+            if (notice) O.notice(comp, (int)npc);
+            if (!fresh) return 0;
+            auto* data = *reinterpret_cast<uint8_t**>(comp + 0x18);
+            int n = *reinterpret_cast<int32_t*>(comp + 0x20);
+            for (int i = 0; data && i < n; ++i)
+                if (*reinterpret_cast<uint32_t*>(data + (size_t)i * kObsEnt) == npc) { *reinterpret_cast<float*>(data + (size_t)i * kObsEnt + 0x20) = now; return 0; }
+            return 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 9; }
+    }
+    auto game_now_seh(float& t) -> bool
+    {
+        __try
+        {
+            if (!s2rel::resolve() || !s2rel::N.canSet || !s2rel::N.timeArg || !*s2rel::N.timeArg) return false;
+            t = s2rel::N.time(*s2rel::N.timeArg);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    // Take one observer out (POD entries, no allocation): the entries after it move down one slot.
+    auto obs_del_seh(uint8_t* comp, uint32_t npc) -> int
+    {
+        __try
+        {
+            auto* data = *reinterpret_cast<uint8_t**>(comp + 0x18);
+            int n = *reinterpret_cast<int32_t*>(comp + 0x20);
+            for (int i = 0; data && i < n; ++i)
+                if (*reinterpret_cast<uint32_t*>(data + (size_t)i * kObsEnt) == npc)
+                {
+                    if (i + 1 < n) std::memmove(data + (size_t)i * kObsEnt, data + (size_t)(i + 1) * kObsEnt, (size_t)(n - i - 1) * kObsEnt);
+                    *reinterpret_cast<int32_t*>(comp + 0x20) = n - 1;
+                    return 0;
+                }
+            return 1;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 9; }
+    }
+    // The chain the HUD collector (FUN_140693e2e) and the hostility check (FUN_1421a4e60) read for each listed observer, unchecked:
+    // slot +0x670 -> +0x38 -> +0x50. 0 = all three set, 2 = no slot, 8 = a link is null, 9 = fault.
+    auto obs_ai_seh(uint32_t npc) -> int
+    {
+        __try
+        {
+            uint8_t* slot = slot_of(npc);
+            if (!slot) return 2;
+            auto* q = *reinterpret_cast<uint8_t**>(slot + 0x670);
+            if (!q) return 8;
+            q = *reinterpret_cast<uint8_t**>(q + 0x38);
+            if (!q) return 8;
+            return *reinterpret_cast<uint8_t**>(q + 0x50) ? 0 : 8;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 9; }
+    }
+    auto read_u32_seh(const uint32_t* p, uint32_t& v) -> bool
+    {
+        __try { v = *p; return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+}
+
+// natfoe: op 1 = add / refresh npc in the local player's observer list (+ noticed when notice), -1 = take it out, 0 = only check
+// the npc's AI chain (slot +0x670 -> +0x38 -> +0x50) that the HUD reads unchecked. 0 = done, 1 = natives not resolved, 2-4 = no
+// slot / component / bad list, 5 = bad args, 6 = no local player id, 8 = npc AI chain has a null link (op 1 refuses to add),
+// 9 = fault; -1 op on a missing entry returns 7. why (optional) gets the resolve text once.
+bool g_obsFresh = true;   // natfoe: keep the listed entry's first-seen at now on every add / refresh (s2n_obs_fresh)
+long g_obsFreshN = 0;     // adds that rewrote first-seen
+void s2n_obs_fresh(bool on) { g_obsFresh = on; }
+long s2n_obs_fresh_count() { return g_obsFreshN; }
+int s2n_obs_native(int op, uint32_t npc, bool notice, uint32_t* playerOut, std::string* why)
+{
+    if (!npc || op < -1 || op > 1) return 5;
+    if (op == 0) return obs_ai_seh(npc);
+    bool ok = obs_resolve();
+    if (why) *why = O.why;
+    if (!ok) return 1;
+    uint32_t pid = 0;
+    if (!read_u32_seh(O.playerId, pid) || pid == 0xFFFFFFFFu) return 6;
+    if (playerOut) *playerOut = pid;
+    uint8_t* comp = nullptr;
+    int e = obs_comp_seh(pid, comp);
+    if (e) return e;
+    if (op == 1)
+    {
+        int c = obs_ai_seh(npc);
+        if (c) return c;
+        float now = 0.f;
+        bool fresh = g_obsFresh && game_now_seh(now);
+        int r = obs_add_seh(comp, npc, notice, fresh, now);
+        if (!r && fresh) ++g_obsFreshN;
+        return r;
+    }
+    e = obs_del_seh(comp, npc);
+    return e == 1 ? 7 : e;
+}
+
+// natfoe relation (#74). The relation the HUD's hostility check FUN_1421a4e60 reads is the game's pair relation (FUN_142111a03 on
+// the two slot+0x150 handles, the same one XSetRelation writes). The local player is uid 0 (DAT_149eda140 reads 0 on host and
+// joiner), and the old XSetRelation wrapper refused uid 0, so the enemy relation was never written. This writes / reads it through
+// the game's own natives (s2rel, the XSetRelation body), uid 0 allowed. op 0 = read, op 1 = write *value both ways, then read back.
+// 0 = done, 1 = natives not found, 2 = no slot, 3 = write native not found, 9 = fault.
+int s2n_obs_rel(int op, uint32_t npc, uint32_t pid, int32_t* value, int* level)
+{
+    if (!value) return 5;
+    int lev = -1;
+    if (op == 1)
+    {
+        int32_t w = *value;
+        int e = s2rel::set(npc, pid, w);
+        if (!e) e = s2rel::set(pid, npc, w);
+        if (e) return e;
+    }
+    int e = s2rel::get(npc, pid, *value, lev);
+    if (level) *level = lev;
+    return e;
+}
+
+// natfoe probe (#74): runs the game's own hostility check FUN_1421a4e60(observer targeting, &player uid, 1, 0) for one copy, the
+// check the HUD collector FUN_140693e2e (b_00069.c:2703) runs before the threat indicator and the compass battle band
+// (FUN_140e6928e, b_000e6.c:6523) see an observer, and reads the gates it tests (b_0021a.c:3200..3380) plus the two the widgets
+// add (compass: observer slot+0x234 == 0; threat list FUN_140693a98: observer slot+0x668 -> +0x5ac == 0). Returns the check's
+// answer (0 / 1), or -1 = function bytes differ, -2 = no slot / chain, -9 = fault. out gets one line.
+namespace
+{
+    const uint8_t kHostile[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x48,
+                                0x44, 0x89, 0xCB, 0x44, 0x89, 0xC5, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCF};
+    constexpr uint32_t kHostileRva = 0x21a9400, kRelFilterRva = 0x25f319a;
+    struct ObsProbe
+    {
+        int hostile = -1, t100c = -1, entOk = -1, o280 = -1, o98 = -1, o234 = -1, o5ac = -1, nFilt = -1, nRelFilt = -1, sameGrp = -1;
+        int p1ea = -1, p280 = -1, p98 = -1, p270 = -1;
+    };
+    auto obs_probe_seh(uint32_t npc, uint32_t pid, ObsProbe& r) -> int
+    {
+        __try
+        {
+            auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+            if (!bytes_at(base + kHostileRva, kHostile, sizeof kHostile)) return -1;
+            uint8_t* s = slot_of(npc);
+            uint8_t* p = slot_of(pid);
+            if (!s || !p) return -2;
+            auto* q = *reinterpret_cast<uint8_t**>(s + 0x670);
+            q = q ? *reinterpret_cast<uint8_t**>(q + 0x38) : nullptr;
+            q = q ? *reinterpret_cast<uint8_t**>(q + 0x50) : nullptr;
+            if (!q) return -2;
+            uint8_t* t = q + 0x10;
+            auto* h = *reinterpret_cast<uint8_t**>(t + 0x100);
+            r.t100c = h ? h[0xc] : -1;
+            r.entOk = *reinterpret_cast<uint8_t**>(t + 0xe0) == s + 0x10 ? 1 : 0;
+            r.o280 = *reinterpret_cast<int32_t*>(s + 0x280);
+            r.o98 = s[0x98];
+            r.o234 = *reinterpret_cast<int32_t*>(s + 0x234);
+            auto* c668 = *reinterpret_cast<uint8_t**>(s + 0x668);
+            r.o5ac = c668 ? *reinterpret_cast<int32_t*>(c668 + 0x5ac) : -1;
+            r.nFilt = *reinterpret_cast<int32_t*>(t + 0xc0);
+            r.nRelFilt = 0;
+            auto* fl = *reinterpret_cast<uint8_t**>(t + 0xb8);
+            for (int i = 0; fl && i < r.nFilt && i < 64; ++i)
+                if (*reinterpret_cast<uint8_t**>(fl + (size_t)i * 0x50 + 0x10) == base + kRelFilterRva) ++r.nRelFilt;
+            auto* g = *reinterpret_cast<uint8_t**>(s + 0xa8);
+            r.sameGrp = g && g == *reinterpret_cast<uint8_t**>(p + 0xa8) ? 1 : 0;
+            r.p1ea = p[0x1ea] & 3;
+            r.p280 = *reinterpret_cast<int32_t*>(p + 0x280);
+            r.p98 = p[0x98];
+            r.p270 = *reinterpret_cast<uint16_t*>(p + 0x270) & 0x104;
+            uint32_t id = pid;
+            auto fn = reinterpret_cast<uint64_t (*)(void*, uint32_t*, uint64_t, char)>(base + kHostileRva);
+            r.hostile = (fn(t, &id, 1, 0) & 0xff) ? 1 : 0;
+            return r.hostile;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return -9; }
+    }
+}
+int s2n_obs_probe(uint32_t npc, uint32_t pid, char* out, int n)
+{
+    if (!out || n <= 0) return -2;
+    out[0] = 0;
+    if (!resolve()) return -2;
+    ObsProbe r;
+    int e = obs_probe_seh(npc, pid, r);
+    int32_t rv = 0;
+    int rl = -1;
+    int re = s2rel::get(npc, pid, rv, rl);
+    snprintf(out, (size_t)n,
+             "hostil=%d (e=%d) | copia: ia_off(+0x100->+0xc)=%d ent_ok=%d slot+0x280=%d slot+0x98=%d slot+0x234=%d (bussola quer 0) +0x668->+0x5ac=%d (alerta quer 0) "
+             "filtros=%d de_relacao=%d mesmo_grupo=%d | jogador: +0x1ea&3=%d +0x280=%d +0x98=%d +0x270&0x104=%d | relacao copia->jogador %d nivel %d (r=%d, 0 = inimigo)",
+             r.hostile, e, r.t100c, r.entOk, r.o280, r.o98, r.o234, r.o5ac, r.nFilt, r.nRelFilt, r.sameGrp, r.p1ea, r.p280, r.p98, r.p270, rv, rl, re);
     return e;
 }
 

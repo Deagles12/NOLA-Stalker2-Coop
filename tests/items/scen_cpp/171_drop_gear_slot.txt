@@ -1,0 +1,28 @@
+# Dropping the worn suit off its gear slot is one idrop event. The helmet in the other slot stays put.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@c1 slots 1=HeavyAnomaly_Spark_Armor,2=Heavy_Duty_Helmet
+@c1 vis 1
+run 1
+@c1 dropslot drop1 1 5100 100 0
+run 3
+mark dropped
+@c1 hold
+@h dstat
+@c1 dstat
+@h pickup BP_StaticItemContainer_C_s1 HeavyAnomaly_Spark_Armor 1
+run 3
+mark host-took
+@c1 hidden drop1
+@h dstat
+@c1 dstat
+run 4
+mark still-one
+@h dstat
+@c1 dstat

@@ -270,6 +270,12 @@ struct World : Env
         inv[sid] += n;
         return true;
     }
+    bool globalOk = true;
+    bool setGlobalBool(const std::string& sid, bool v) override
+    {
+        stub("setGlobalBool " + sid + " " + (v ? "true" : "false"));
+        return globalOk;
+    }
     bool forcedAutoSave(std::string& err) override
     {
         stub("forcedAutoSave");
@@ -440,6 +446,8 @@ int main(int argc, char** argv)
         else if (c == "hostload") { is >> w.loadGuid; w.loadN += 1; }
         else if (c == "hld") { logf << "OUT HLD=" << n7HL() << "\n"; }
         else if (c == "hsv") { logf << "OUT HSV=" << n7HS() << "\n"; }
+        else if (c == "bolt") { logf << "OUT BOLT=" << boltOut() << "\n"; }
+        else if (c == "globalok") { int v; is >> v; w.globalOk = v != 0; }
         else if (c == "follow") n7Follow();
         else if (c == "ticks")
         {

@@ -196,12 +196,12 @@ namespace s2nlook
         return m;
     }
     template <class Drop, class Redress>
-    inline int gen_apply_plan(const std::string& g, const std::string& cur, Drop drop, Redress redress)
+    inline int gen_apply_plan(const std::string& g, const std::string& cur, Drop drop, Redress redress, bool force = false)
     {
         size_t sl = g.find('/');
         if (g.empty() || sl == std::string::npos) return -1;
         std::string sid = g.substr(0, sl), want = g.substr(sl + 1);
-        if (cur == want) return 0;
+        if (cur == want && !force) return 0;
         drop();
         return redress(sid, want) ? 1 : -1;
     }

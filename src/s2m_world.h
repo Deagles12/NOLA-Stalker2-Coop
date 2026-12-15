@@ -103,6 +103,7 @@ struct DestructRow
     std::string fx;
     std::string au;
     int phases = 1;
+    bool loot = false;
 };
 
 struct ClickStep
@@ -226,11 +227,13 @@ class World
     };
 
     struct DCls { std::string k; const DestructRow* e = nullptr; bool w = false; };
-    struct DSeen { Ref ref; double x = 0, y = 0; std::string k; bool watched = false; int p = 0; std::string m; double at = 0; };
+    struct DSeen { Ref ref; double x = 0, y = 0, z = 0; std::string k; bool watched = false; int p = 0; std::string m; double at = 0; };
     struct DMiss { int n = 0; double x = 0, y = 0; std::string k; double since = 0; double last_seen = 0; };
     struct DSig { int p = 0; std::string m; int n = 0; };
     struct DPend { double at = 0; int p = 0; std::string m; std::string k; std::optional<int> ph; };
     struct DOut { std::string key; double at = 0; };
+    // #131: a phase break (ammo box opened) another player made; kept so it reaches the object whenever it streams in intact
+    struct DLater { std::optional<int> ph; double x = 0, y = 0, z = 0; bool pos = false; int n = 0; std::string from; };
     struct Dobj
     {
         bool init = false;
@@ -247,6 +250,7 @@ class World
         std::map<std::string, DPend> pend;
         std::vector<std::string> mine;
         std::string last_z;
+        std::map<std::string, DLater> later;
         double list_at = 0;
         double poll_at = 0;
         double rot_at = 0;
@@ -291,6 +295,8 @@ class World
     {
         std::string cls, key;
         double at = 0, until = 0, in_s = 0, last = 0, fao = -1, s0 = 0, vmax = 0;
+        double bolt = -1;  // s since one of my own bolts/grenades crossed this anomaly (-1 = never), see note_proj
+        double cd = 0;     // stock Cooldown of the class (s2u_anomaly.tsv cd)
         Vec3 lp;
         long long n0 = 0;
         unsigned f260 = 0, f13c = 0;
@@ -311,6 +317,7 @@ class World
         AnomQuiet quiet;
         std::vector<AnomWatch> watch;
         std::unordered_map<std::string, double> fao;
+        std::unordered_map<std::string, double> bolt;  // anomaly key -> last time my own projectile crossed it (#58 verdict)
     };
 
     struct AmHost { Ref ref; int id = 0; int box = -1; Vec3 p; bool has = false; };

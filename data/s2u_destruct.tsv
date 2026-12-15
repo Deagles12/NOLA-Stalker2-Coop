@@ -2042,6 +2042,7 @@ sSM_gen_lamp_illich_01_a	sx	s
 sSM_gen_loot_metalcrate_dm	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_Houseware.SFX_PhysicsInteraction_Destruct_Houseware
 sSM_gen_loot_metalcrate_dm	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Metal/Niagara/NS_Destruct_MetalCrateTop.NS_Destruct_MetalCrateTop
 sSM_gen_loot_metalcrate_dm	sk	s	destroy
+sSM_gen_loot_metalcrate_dm	sl	i	1
 sSM_gen_loot_metalcrate_dm	snm	s	/Game/_Stalker_2/items/loot/SM_loot_metalcrate_dm_a.SM_loot_metalcrate_dm_a
 sSM_gen_loot_metalcrate_dm	sp	i	2
 sSM_gen_loot_metalcrate_dm	sq	i	0
@@ -2082,6 +2083,7 @@ sSM_gen_mugs_metal_1_4	sx	s
 sSM_gen_parcel_01_a_solid	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox
 sSM_gen_parcel_01_a_solid	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_ParcelBoxTop.NS_Destruct_ParcelBoxTop
 sSM_gen_parcel_01_a_solid	sk	s	destroy
+sSM_gen_parcel_01_a_solid	sl	i	1
 sSM_gen_parcel_01_a_solid	snm	s	/Game/_Stalker_2/props/general/SM_gen_parcel_01_a.SM_gen_parcel_01_a
 sSM_gen_parcel_01_a_solid	sp	i	2
 sSM_gen_parcel_01_a_solid	sq	i	0
@@ -2090,6 +2092,7 @@ sSM_gen_parcel_01_a_solid	sx	s
 sSM_gen_parcel_01_b_solid	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox
 sSM_gen_parcel_01_b_solid	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_ParcelBoxTop.NS_Destruct_ParcelBoxTop
 sSM_gen_parcel_01_b_solid	sk	s	destroy
+sSM_gen_parcel_01_b_solid	sl	i	1
 sSM_gen_parcel_01_b_solid	snm	s	/Game/_Stalker_2/props/general/SM_gen_parcel_01_b.SM_gen_parcel_01_b
 sSM_gen_parcel_01_b_solid	sp	i	2
 sSM_gen_parcel_01_b_solid	sq	i	0
@@ -2098,6 +2101,7 @@ sSM_gen_parcel_01_b_solid	sx	s
 sSM_gen_parcel_01_c_solid	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox
 sSM_gen_parcel_01_c_solid	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_ParcelBoxTop.NS_Destruct_ParcelBoxTop
 sSM_gen_parcel_01_c_solid	sk	s	destroy
+sSM_gen_parcel_01_c_solid	sl	i	1
 sSM_gen_parcel_01_c_solid	snm	s	/Game/_Stalker_2/props/general/SM_gen_parcel_01_c.SM_gen_parcel_01_c
 sSM_gen_parcel_01_c_solid	sp	i	2
 sSM_gen_parcel_01_c_solid	sq	i	0
@@ -2266,6 +2270,7 @@ sSM_int_metal_sheet_01_b	sx	s
 sSM_int_woodbox_01_a	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox
 sSM_int_woodbox_01_a	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_WoodenBox.NS_Destruct_WoodenBox
 sSM_int_woodbox_01_a	sk	s	destroy
+sSM_int_woodbox_01_a	sl	i	1
 sSM_int_woodbox_01_a	snm	s	
 sSM_int_woodbox_01_a	sp	i	1
 sSM_int_woodbox_01_a	sq	i	0
@@ -2274,6 +2279,7 @@ sSM_int_woodbox_01_a	sx	s
 sSM_int_woodbox_01_b	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox
 sSM_int_woodbox_01_b	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_WoodenBox.NS_Destruct_WoodenBox
 sSM_int_woodbox_01_b	sk	s	destroy
+sSM_int_woodbox_01_b	sl	i	1
 sSM_int_woodbox_01_b	snm	s	
 sSM_int_woodbox_01_b	sp	i	1
 sSM_int_woodbox_01_b	sq	i	0
@@ -2282,6 +2288,7 @@ sSM_int_woodbox_01_b	sx	s
 sSM_int_woodbox_01_c	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox
 sSM_int_woodbox_01_c	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_WoodenBox.NS_Destruct_WoodenBox
 sSM_int_woodbox_01_c	sk	s	destroy
+sSM_int_woodbox_01_c	sl	i	1
 sSM_int_woodbox_01_c	snm	s	
 sSM_int_woodbox_01_c	sp	i	1
 sSM_int_woodbox_01_c	sq	i	0
@@ -2290,6 +2297,7 @@ sSM_int_woodbox_01_c	sx	s
 sSM_int_woodbox_01_d	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox
 sSM_int_woodbox_01_d	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_WoodenBox.NS_Destruct_WoodenBox
 sSM_int_woodbox_01_d	sk	s	destroy
+sSM_int_woodbox_01_d	sl	i	1
 sSM_int_woodbox_01_d	snm	s	
 sSM_int_woodbox_01_d	sp	i	1
 sSM_int_woodbox_01_d	sq	i	0
@@ -2450,6 +2458,7 @@ sSM_lab_med_sterilizer_01_c	sx	s
 sSM_mil_ammo_box_01	sau	s	/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_AmmoBox.SFX_PhysicsInteraction_Destruct_AmmoBox
 sSM_mil_ammo_box_01	sfx	s	/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_AmmoBoxTop.NS_Destruct_AmmoBoxTop
 sSM_mil_ammo_box_01	sk	s	destroy
+sSM_mil_ammo_box_01	sl	i	1
 sSM_mil_ammo_box_01	snm	s	/Game/_Stalker_2/props/military/SM_mil_ammo_box_01_a.SM_mil_ammo_box_01_a
 sSM_mil_ammo_box_01	sp	i	2
 sSM_mil_ammo_box_01	sq	i	0

@@ -186,6 +186,7 @@ bool load_destruct(Env& env, std::unordered_map<std::string, DestructRow>& out)
         else if (f == "fx") d.fx = r.v;
         else if (f == "au") d.au = r.v;
         else if (f == "p") { long n = 1; parse_long(r.v, n); d.phases = (int)n; }
+        else if (f == "l") d.loot = r.v == "1";
     }
     return true;
 }
@@ -857,6 +858,7 @@ void World::dobj_reset()
     B.pend.clear();
     B.mine.clear();
     B.last_z.clear();
+    B.later.clear();
 }
 
 std::string World::dg_name(Ref o)
@@ -987,6 +989,9 @@ std::string World::dg_apply(Ref o, const std::string& name, const std::string& k
     }
     int m = (int)env_.flag("dobjfx", 0);
     if (c.k == "explode" && env_.flag("dobjexp", 0) != 1) m = 2;
+    // #131: the stock break of a loot crate (ammo box, wooden box, DSP crate) runs SpawnItems: a second copy of the loot
+    // the breaker already got. The copy only gets the look (mesh, VFX, sound).
+    if (m == 1 && c.e && c.e->loot && env_.flag("dobjloot", 0) == 1) m = 2;
     if (m == 1)
     {
         int p0;
@@ -1107,6 +1112,15 @@ void World::dobj_receive(double now)
         if (gen == 2) env_.log("NOLA dobjgen: (seco) recebido " + ent);
         else
         {
+            // #131: a phase break is kept: an object not streamed in yet, or one that streams out and back in intact, gets it then
+            if (ph && env_.flag("dobjlater", 0) == 1)
+            {
+                DLater& L = B.later[k];
+                if (!L.ph || *L.ph < *ph) L.ph = ph;
+                long kx = 0, ky = 0, kz = 0;
+                std::string pre;
+                if (key_parts(k, pre, kx, ky, kz) && pre.empty()) { L.x = kx * 10.0; L.y = ky * 10.0; L.z = kz * 10.0; L.pos = true; }
+            }
             Ref o;
             std::string n;
             if (dg_find(k, o, n))
@@ -1147,10 +1161,41 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
         }
         else ++it;
     }
+    std::unordered_set<std::string> cur_keys;
+    if (!B.later.empty())
+        for (auto& kv : cur) cur_keys.insert(kv.second.k);
     for (auto& [name, v] : cur)
     {
         auto qt = B.quiet.find(name);
         double quiet = qt == B.quiet.end() ? 0 : qt->second;
+        if (gen == 1 && !B.later.empty() && !B.broken.count(v.k) && !B.pend.count(name) && now >= quiet)
+        {
+            // the key is the sender's spawn spot: a physics box can rest a few cm off here, so the nearest within dobjnear counts too
+            auto lt = B.later.find(v.k);
+            if (lt == B.later.end())
+            {
+                double near = env_.flag("dobjnear", 120), bd = near * near;
+                for (auto it = B.later.begin(); it != B.later.end(); ++it)
+                {
+                    // a key another object here owns exactly is that object's (stacked boxes sit a few cm apart)
+                    if (!it->second.pos || cur_keys.count(it->first)) continue;
+                    double d = (v.x - it->second.x) * (v.x - it->second.x) + (v.y - it->second.y) * (v.y - it->second.y) + (v.z - it->second.z) * (v.z - it->second.z);
+                    if (d < bd) { bd = d; lt = it; }
+                }
+            }
+            // only an object still in its intact table look takes the break (the look it had the first time); one broken
+            // here already, or already given this break, keeps its look
+            std::string ms = lt != B.later.end() && tab_.have_destruct ? dg_mesh(v.ref) : std::string();
+            if (!ms.empty() && tab_.destruct.count(ms) && (lt->second.from.empty() || lt->second.from == ms))
+            {
+                DLater& L = lt->second;
+                L.from = ms;
+                std::string r = dg_apply(v.ref, name, v.k, L.ph, now);
+                ++L.n;
+                if (L.n <= 3) env_.log(fmt("NOLA dobjgen: %s@%d chegou perto intacto -> fx=%d %s (vez %d)", lt->first.c_str(), L.ph.value_or(0), (int)env_.flag("dobjfx", 0), r.c_str(), L.n));
+                continue;
+            }
+        }
         if (B.broken.count(v.k) && gen == 1 && !B.pend.count(name) && now >= quiet && !dobj_hidden(v.ref))
         {
             std::string r = dobj_hide(v.ref);
@@ -1264,6 +1309,7 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
         v.ref = o;
         v.x = q.x;
         v.y = q.y;
+        v.z = q.z;
         v.k = k;
         v.at = now;
         if (c.w)
@@ -1309,6 +1355,7 @@ void World::dobj_poll(double now, const Vec3& lpos, double r2)
         DSeen n = v;
         n.x = q.x;
         n.y = q.y;
+        n.z = q.z;
         n.at = now;
         if (n.watched) dg_sig(v.ref, n.p, n.m);
         cur[name] = n;
@@ -2117,6 +2164,11 @@ void World::anom_tick()
         if (now - it->second > 30) it = A.proj.erase(it);
         else ++it;
     }
+    for (auto it = A.bolt.begin(); it != A.bolt.end();)
+    {
+        if (now - it->second > 30) it = A.bolt.erase(it);
+        else ++it;
+    }
     anom_prune(now);
 }
 
@@ -2148,10 +2200,13 @@ void World::note_proj(int id, double speed, double x0, double y0, double z0, dou
     Anom& A = anom_;
     for (auto& a : A.list)
     {
-        if (!grav_field(a.cls)) continue;
         auto dr = tab_.anomdmg.find(a.cls);
         double thr = dr == tab_.anomdmg.end() ? 0.0 : dr->second.speed;
         if (speed < thr || !seg_vol(a.x, a.y, a.z, a.r, a.h, x0, y0, z0, x1, y1, z1)) continue;
+        // any class: my own bolt set this anomaly off here, so it recharges for its stock Cooldown and a walk-in right after
+        // takes no damage by design (the damage verdict of anom_watch_tick names it, #58)
+        A.bolt[a.key] = now;
+        if (!grav_field(a.cls)) continue;
         std::string pk = fmt("%d|%s", id, a.key.c_str());
         if (A.proj.count(pk)) continue;
         A.proj[pk] = now;
@@ -2183,6 +2238,10 @@ void World::anom_watch_begin(const AnomEnt& a, double now)
     w.until = now + row->second.win;
     auto f = A.fao.find(a.key);
     if (f != A.fao.end()) w.fao = now - f->second;
+    auto b = A.bolt.find(a.key);
+    if (b != A.bolt.end()) w.bolt = now - b->second;
+    auto ar = tab_.anomaly.find(a.cls);
+    w.cd = ar == tab_.anomaly.end() ? 0.0 : (double)ar->second.cd;
     w.gate = env_.player_gate(w.f260, w.f13c);
     A.watch.push_back(w);
 }
@@ -2219,8 +2278,17 @@ void World::anom_watch_tick(double now, const Vec3& pp)
         std::string mir = w.fao < 0 ? std::string("never") : fmt("%.1f s before", w.fao);
         // stock rule: the anomaly only fires above its ActivationSpeedThreshold; a player who stayed under it took no damage by design
         bool slow = hits <= 0 && row->second.speed > 0 && w.vmax >= 0 && w.vmax < row->second.speed;
-        env_.log(fmt("NOLA ANOM %s %s;%s hits=%d dmg=%.1f in %.1f s (inside %.1f s, sources %s, kind %d, speed>=%.0f, top speed %.0f, mirrored %s, %s)",
-                     hits > 0 ? "dmg:" : (slow ? "no dmg (stock, under the speed threshold):" : "NO DAMAGE:"), w.cls.c_str(), w.key.c_str(), hits, s - w.s0, now - w.at, w.in_s, src.c_str(), row->second.dmg, row->second.speed, w.vmax, mir.c_str(), gate.c_str()));
+        // stock rule: after it fires the anomaly recharges for its Cooldown; a walk-in inside that window is harmless by design.
+        // In the #58 reports every Electro/Expulsion zero-damage entry came 0.6-1.9 s after the guest's own bolt went through it.
+        std::string verdict = hits > 0 ? "dmg:" : slow ? "no dmg (stock, under the speed threshold):" : "NO DAMAGE:";
+        double recharge = w.cd > 0 ? w.cd + 0.5 : 0;
+        if (hits <= 0 && !slow && w.bolt >= 0 && w.bolt < recharge)
+            verdict = fmt("no dmg (stock, recharging: my bolt set it off %.1f s before, cooldown %.0f s):", w.bolt, w.cd);
+        else if (hits <= 0 && !slow && w.fao >= 0 && w.fao < recharge)
+            verdict = fmt("no dmg (stock, recharging: the partner set it off %.1f s before, cooldown %.0f s):", w.fao, w.cd);
+        std::string bolt = w.bolt < 0 ? std::string("never") : fmt("%.1f s before", w.bolt);
+        env_.log(fmt("NOLA ANOM %s %s;%s hits=%d dmg=%.1f in %.1f s (inside %.1f s, sources %s, kind %d, speed>=%.0f, top speed %.0f, mirrored %s, %s) my bolt %s",
+                     verdict.c_str(), w.cls.c_str(), w.key.c_str(), hits, s - w.s0, now - w.at, w.in_s, src.c_str(), row->second.dmg, row->second.speed, w.vmax, mir.c_str(), gate.c_str(), bolt.c_str()));
     }
     A.watch = std::move(keep);
 }

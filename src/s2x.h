@@ -181,6 +181,9 @@ namespace x0
     int array_stride(const Ref& st, const char* name);
     bool sparse_of(const Ref& cls, uint64_t& data, Ref& st);
     std::vector<std::pair<uint64_t, int64_t>> struct_props(const Ref& cls, const wchar_t* structName);
+    // the parameter names of a UFunction of self's class, in declaration order (ReturnValue included when it has one);
+    // for native UFunctions whose parameter names are not in any dump
+    std::vector<std::wstring> fn_params(const Ref& self, const wchar_t* fn);
 }
 #include "s2x_calls.h"
 namespace x0
@@ -360,6 +363,7 @@ namespace x0
     };
     bool text_keep(const Ref& tb, TextKeep& out);
     bool text_put(const Ref& tb, const TextKeep& k);
+    bool text_str(const Ref& tb, std::string& out);  // GetText of a text block as UTF-8
     bool text_set(const Ref& tb, std::string_view text);
     void screen_text_clear(std::string_view id);
     void ui_msg(std::string_view id, std::string_view text, double secs = 0);

@@ -2,12 +2,12 @@
 
 [← Back to the overview](README.md)
 
-- **Game patch:** v1.6.2 needs the STALKER 2 patch Update 2.1 (Steam build 26123434). On older game builds use v1.2.0; on newer builds the co-op entries may be missing until NOLA is updated.
+- **Game patch:** v1.6.3 needs the latest STALKER 2 game update (Steam build 27328483). On another game build NOLA turns itself off at start with a message and the game runs unmodded; use the NOLA version made for that build.
 
 - **Items a joiner picked up after the host's last save** come back as fresh items without their upgrades when the host reloads.
 - **Weapon upgrades** carry over when items are put into a box or dropped (v1.1). A joiner's money and items are kept on rejoin (v1.3.0), but upgrades have not been verified after a join or reload.
 - **NPC animations** on a joiner's screen sometimes reset or stutter (better in v1.3.0, not fixed).
-- **Compass:** nearby enemies get no direction marker on the compass (not fixed yet).
+- **Compass:** since v1.6.3 the joiner gets the detected alert and the red band under the compass, but nearby enemies still get no direction marker (not fixed yet).
 - **One huge hit** (for example a grenade at close range) can kill a joiner outright, without the downed state.
 - **The host going silent** is not tested in game, so what a joiner sees then may not be right yet.
 - **Running enemies and mutants:** on a joiner's PC the legs now follow the body more often, but fast running can still slide a little, and dogs less well than humans.
@@ -24,9 +24,11 @@
 - **No crouch-walk animation** on the partner: the game has none for other characters, so a crouched partner slides along with still legs.
 - **Throwing the bolt** on the partner uses the rifle grenade-throw motion.
 - **Movement smoothing over the Steam relay** is in, but the remaining delay there was not measured (testing used LAN).
-- **Mixed versions:** every player must use the same version; update everyone to v1.6.2.
+- **Mixed versions:** every player must use the same version; update everyone to v1.6.3.
 - **Vendors:** trades are local to each player (own money, own copy of the stock). Two players at one vendor at the same time has not been tested.
 - **Team marks:** the opt-out has not been tested in a live session yet.
+- **Guest bolt after a skipped prologue:** a guest whose host loaded a save past the prologue can still have no bolt ([issue #113](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/113)).
+- **Burer:** the joiner sees the Burer's shield, but its disarm, push and thrown objects are not synced yet ([issue #120](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/120)).
 - **Four or five players and long play sessions** have not had proper testing yet.
 
 If something breaks, please say what you were doing. Back up your saves before you try it.

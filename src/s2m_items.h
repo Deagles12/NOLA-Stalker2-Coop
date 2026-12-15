@@ -95,6 +95,11 @@ namespace s2m_items
         virtual bool natSpawnI(const s2x_is::IState& st, double x, double y, double z) = 0;
         virtual bool invReadable(Obj o) = 0;
         virtual bool count(Obj pawn, const std::string& sid, long long& out) = 0;
+        // Paper-doll slots as "slot=sid,...", slots 1..16. False when the list cannot be read.
+        // GetItemsCountInInventory skips worn items, so idrop adds these on top of count().
+        virtual bool worn(Obj, std::string& out) { out.clear(); return false; }
+        // Move one gear slot into the backpack. False when the slot cannot be cleared.
+        virtual bool unequip(Obj, int, std::string& err) { err.clear(); return false; }
         virtual std::optional<long long> guid(Obj pawn) = 0;
         virtual bool money(Obj pawn, long long& out) = 0;
         virtual bool guidHex(Obj o, std::string& out) = 0;
@@ -137,6 +142,9 @@ namespace s2m_items
         virtual uint64_t natBody(const std::string& hid, int& st) = 0;
         virtual void natClOwn(uint64_t a, bool on) = 0;
         virtual bool lootMark(Obj corpse) = 0;
+        // #76: tell a collar mutant's BP_Collar that looting finished (GameplayEvent.Agent.Loot.Finished): with no collar left
+        // in the corpse the game removes its search point (compass loot marker, detector beep) and hides the collar mesh
+        virtual bool lootDone(Obj corpse) = 0;
         virtual void gcFeed(int mode, const std::vector<uint64_t>& keep) = 0;
         virtual void natGcKeep(std::vector<uint64_t>& keep) = 0;
         virtual std::string gcStat() = 0;

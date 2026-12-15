@@ -79,6 +79,7 @@ namespace m01
         std::function<bool(const x0::Ref&)> loot_body;
         std::function<void(const x0::Ref&)> loot_reshow;
         std::function<bool(int view)> remote_cine_v;
+        std::function<bool()> local_cine;  // cinehide (#123): this machine's own player is in a cutscene (travel module)
         std::function<bool(const x0::Ref& pawn, std::string& worn)> worn;
         std::function<int(int pid, const x0::Ref& body, const std::string& armor, std::string& info)> pup_look;
     };

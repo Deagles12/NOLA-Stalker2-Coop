@@ -141,6 +141,9 @@ static void t_gen_plan()
     ev.clear();
     CHECK(s2nlook::gen_apply_plan("nogenerator", "x", drop, redress) == -1 && ev.empty(), "no sid separator: nothing touched");
     CHECK(s2nlook::gen_apply_plan("", "", drop, redress) == -1 && ev.empty(), "empty: nothing touched");
+    ev.clear();
+    CHECK(s2nlook::gen_apply_plan("bandit_07/a/b/-/c", "a/b/-/c", drop, redress, true) == 1 && ev.size() == 2 && ev[1] == "redress bandit_07 a/b/-/c",
+          "#99 force: same picks but parts missing on the body: drop and redress anyway");
 }
 
 static void t_part_room()

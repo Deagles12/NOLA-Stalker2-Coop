@@ -195,6 +195,10 @@ static void t_flags_poll(const std::wstring& dir)
     check(fi("contall", 0) == 1, "ST3 contall flag row");
     check(fi("cbusy", 0) == 1, "CB1 cbusy flag row");
     check(fi("cbutch", 0) == 1, "BL1 cbutch flag row");
+    check(fi("ssrace", 0) == 1, "#80 ssrace flag row");
+    check(fi("dobjlater", 0) == 1, "#131 dobjlater flag row");
+    check(fi("dobjloot", 0) == 1, "#131 dobjloot flag row");
+    check(fi("clcollar", 0) == 1, "#76 clcollar flag row");
     check(flag("cbutchkeep").k == Val::f && flag("cbutchkeep").fv == 4, "BL1 cbutchkeep flag row");
     check(fi("cdeposit", 0) == 1, "CS1 cdeposit flag row");
     check(fi("cown", 0) == 1, "CS1 cown flag row");

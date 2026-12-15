@@ -132,6 +132,8 @@ sdmirwait	i	20
 sdobj	i	0
 sdobjexp	i	0
 sdobjfx	i	0
+sdobjlater	i	1
+sdobjloot	i	1
 sdobjfxmax	i	4
 sdobjgen	i	0
 sdobjhold	i	6
@@ -192,6 +194,7 @@ sftrad	i	10000
 sftsettle	i	3
 sftwait	i	45
 sground	i	1
+sgbolt	i	1
 sgsnap	i	0
 shcblk	i	128
 shidnpc	i	1
@@ -527,6 +530,8 @@ sssdelay	i	10
 sssremove	i	0
 sssstrict	i	1
 sssreal	i	1
+sssrace	i	1
+sssracewin	f	10
 ssstash	i	0
 ssxjoin	i	0
 ssxscope	i	1
@@ -656,6 +661,10 @@ snatsoftkin	i	0
 snatvendsync	i	31
 snatpidchk	i	1
 snatvendnpc	i	1
+snatvendanc	i	1
+snatfoe	i	31
+snatshield	i	1
+snatbrfx	i	7
 snatkinmax	f	400
 snatkring	i	1
 snateqsync	i	1
@@ -735,6 +744,7 @@ savbonesforce	i	1
 scensusobj	i	1
 snatdeadpos	i	1
 snatdeadlive	i	1
+snatzfinal	i	1
 snatidxlive	i	1
 semmirror	i	1
 semalign	f	3
@@ -754,6 +764,12 @@ sdsync	i	1
 sqsceneclose	i	1
 sqsceneorph	i	1
 sdlgloop	i	1
+spupown	i	1
+spuplookredo	i	1
+spupmeshon	i	1
+scinehide	i	1
+sdlgsub	i	1
+sdlgsubr	f	3000
 swvstop	i	1
 swvown	i	1
 swvownh	f	0.6
@@ -772,8 +788,11 @@ ssxpair	i	1
 sn7hsv	i	1
 swsprec	i	1
 sclmark	i	1
+sclcollar	i	1
 sanommove	i	1
 sanommoven	i	6
 sqcopyend	i	1
 sqbridge	i	1
 sqlblock	i	1
+spsyguard	i	1
+spsyguardsec	f	8

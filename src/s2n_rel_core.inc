@@ -39,7 +39,7 @@ namespace s2rel
         {0x0a9, {0xE8}, 1},
     };
     inline float time_read(void* p) { return static_cast<float>(*reinterpret_cast<double*>(static_cast<uint8_t*>(p) + 0xa0)); }
-    constexpr uint32_t kGetRva = 0x6bbac9a, kSetRva = 0x6b4fa86;
+    constexpr uint32_t kGetRva = 0x6bbf234, kSetRva = 0x6b54020;
 
     template <size_t K> inline bool fp_ok(const uint8_t* p, const FP (&f)[K])
     {

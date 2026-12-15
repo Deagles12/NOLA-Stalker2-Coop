@@ -2140,4 +2140,8 @@ namespace m01::lg
             if (v != me && spawning[v]) return false;
         return true;
     }
+
+    // cinehide (#123): a remote player's puppet hides while this machine's own player is in a cutscene, on top of the
+    // other hide reasons (away = stale/dead/remote cutscene, dress = puplook wait). away alone feeds the down logic.
+    inline bool pup_hidden(bool away, bool dress, bool cineOn, bool localCine) { return away || dress || (cineOn && localCine); }
 }

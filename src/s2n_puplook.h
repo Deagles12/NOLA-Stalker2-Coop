@@ -55,6 +55,18 @@ namespace s2npl
         return sl == std::string::npos ? std::string() : gen.substr(0, sl);
     }
 
+    // the game dresses a body asked for X_MeshGenerator with X_LR_MeshGenerator (live 2026-12-14, Jemmy_Neutral_Armor:
+    // STA_09_a_MeshGenerator -> STA_09_a_LR_MeshGenerator on every try); both are the same armor look. Counting them as
+    // different made puplook redress the body 3 times and give up, which could leave the puppet invisible with its face
+    // detached after a death and reload (#99)
+    inline std::string sid_base(const std::string& sid)
+    {
+        static const std::string lr = "_LR_MeshGenerator";
+        if (sid.size() > lr.size() && sid.compare(sid.size() - lr.size(), lr.size(), lr) == 0) return sid.substr(0, sid.size() - lr.size()) + "_MeshGenerator";
+        return sid;
+    }
+    inline bool sid_same(const std::string& a, const std::string& b) { return a == b || (!a.empty() && sid_base(a) == sid_base(b)); }
+
     enum class Act { keep, capture, roll, apply };
     struct Step
     {
@@ -68,12 +80,12 @@ namespace s2npl
         if (!on || curSid.empty() || curPicks.empty()) return s;
         std::string have = gen_sid(savedGen);
         s.sid = !wantSid.empty() ? wantSid : (!have.empty() ? have : curSid);
-        if (have == s.sid)
+        if (!have.empty() && sid_same(have, s.sid))
         {
             s.act = curSid + "/" + curPicks == savedGen ? Act::keep : Act::apply;
             return s;
         }
-        s.act = curSid == s.sid ? Act::capture : Act::roll;
+        s.act = sid_same(curSid, s.sid) ? Act::capture : Act::roll;
         return s;
     }
 
@@ -94,6 +106,17 @@ namespace s2npl
     inline bool retry(int miss, int tries) { return miss > 0 && tries < kSettleTries; }
 
     inline bool redo_ok(int redo) { return redo < kRedoMax; }
+
+    // puplookredo (#99): the saved look's parts are still missing after every settle try (live: a body taken over from
+    // another player kept the mask but lost the face it fits on, "set=0 missing=1 tries=8", a black head-shaped mask
+    // over the body until F8): the body is dressed again by the game once per body (kFixMax), so a part that never
+    // loads keeps the body hidden at most one more settle round (~8 s), not forever.
+    constexpr int kFixMax = 1;
+    inline bool look_redo(bool on, int miss, int tries, int fixes) { return on && miss > 0 && !retry(miss, tries) && fixes < kFixMax; }
+
+    // pupown (#99): a puppet body found in the world is taken only when no other player still in the session wore it
+    // last (owner -1 = never a puppet). Taking another player's parked body forces a full redress of a live body.
+    inline bool adopt_ok(bool on, int owner, int me, bool ownerLive) { return !on || owner < 0 || owner == me || !ownerLive; }
 
     inline bool look_wait(bool on, bool sameBody, int code) { return on && (!sameBody || code == 1 || code == 2 || code == 6); }
 

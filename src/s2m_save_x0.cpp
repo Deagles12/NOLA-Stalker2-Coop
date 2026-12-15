@@ -137,13 +137,13 @@ int amNative()
     if (ok >= 0) return ok;
     auto* b = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
     static const uint8_t kCount[] = {0x48, 0x8b, 0x81, 0x50, 0x06, 0x00, 0x00, 0x48, 0x8b, 0x88, 0x78, 0x06, 0x00, 0x00, 0x48, 0x85, 0xc9, 0x74, 0x2e, 0xe8};
-    static const uint8_t kTab[] = {0x48, 0x8d, 0x0d, 0x67, 0x76, 0x60, 0x04};
+    static const uint8_t kTab[] = {0x48, 0x8d, 0x0d, 0x3d, 0xa1, 0x60, 0x04};
     static const uint8_t kCtr[] = {0x48, 0x8b, 0x81, 0xc0, 0x01, 0x00, 0x00, 0xc3};
     static const uint8_t kHandle[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0x89, 0xce, 0x48, 0x8b, 0x05};
     static const uint8_t kRef[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x85, 0xd2, 0x7e, 0x3b, 0x89, 0xd6, 0x48, 0x89, 0xcf};
     static const uint8_t kSum[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x78};
-    ok = b && amEq(b + 0x6b07eff, kCount, sizeof kCount) && amEq(b + 0x6b07f1a, kTab, sizeof kTab) && amEq(b + 0xff1646, kCtr, sizeof kCtr) &&
-                 amEq(b + 0x25a231a, kHandle, sizeof kHandle) && amEq(b + 0x259c49c, kRef, sizeof kRef) && amEq(b + 0x68eb5ae, kSum, sizeof kSum)
+    ok = b && amEq(b + 0x6b0c499, kCount, sizeof kCount) && amEq(b + 0x6b0c4b4, kTab, sizeof kTab) && amEq(b + 0xff1646, kCtr, sizeof kCtr) &&
+                 amEq(b + 0x25a68ba, kHandle, sizeof kHandle) && amEq(b + 0x25a0a3c, kRef, sizeof kRef) && amEq(b + 0x68efb48, kSum, sizeof kSum)
              ? 1
              : 0;
     return ok;
@@ -160,13 +160,13 @@ bool amLoadedSeh(uintptr_t pawn, const wchar_t* w, int n, int& out)
         if (!c) return false;
         void* ctr = *reinterpret_cast<void* volatile*>(c + 0x1c0);
         if (!ctr) return false;
-        void* tab = b + 0xb10f588;
+        void* tab = b + 0xb1165f8;
         NStr s{w, n, n};
-        int h = reinterpret_cast<AmHandleFn>(b + 0x25a231a)(tab, &s, true);
+        int h = reinterpret_cast<AmHandleFn>(b + 0x25a68ba)(tab, &s, true);
         if (h <= 0) { out = 0; return true; }
         int cp = h;
-        reinterpret_cast<AmRefFn>(b + 0x259c49c)(tab, cp);
-        out = reinterpret_cast<AmSumFn>(b + 0x68eb5ae)(ctr, &cp);
+        reinterpret_cast<AmRefFn>(b + 0x25a0a3c)(tab, cp);
+        out = reinterpret_cast<AmSumFn>(b + 0x68efb48)(ctr, &cp);
         return true;
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -486,6 +486,14 @@ public:
         if (!c.run()) { err = "XCreateItemInInventoryByID falhou"; return false; }
         return true;
     }
+    bool setGlobalBool(const std::string& sid, bool v) override
+    {
+        x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
+        if (!rk) return false;
+        x0::Call c(rk, L"XSetGlobalBool");
+        c.s(L"SID", wide(sid)).b(L"InValue", v);
+        return c.run();
+    }
     bool forcedAutoSave(std::string& err) override
     {
         x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
@@ -594,8 +602,8 @@ namespace
 {
     using ActFn = void (*)(uint64_t);
 
-    const uintptr_t kQuitMenu = 0x6cad650;
-    const uintptr_t kQuitGame = 0x6cadd26;
+    const uintptr_t kQuitMenu = 0x6cb1bea;
+    const uintptr_t kQuitGame = 0x6cb22c0;
     const uint8_t kQuitMenuSig[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x98, 0x00, 0x00, 0x00, 0x48, 0x89, 0xce};
     const uint8_t kQuitGameSig[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x80, 0x00, 0x00, 0x00, 0x48, 0x89, 0xce};
 
@@ -720,6 +728,7 @@ X0_MODULE(save)
     x0::own_tag(x0::Mod::save, "N", [] { return s2m_save::depsOk() ? s2m_save::csOut() : std::string(); });
     x0::own_tag(x0::Mod::save, "HLD", [] { return s2m_save::depsOk() ? s2m_save::n7HL() : std::string(); });
     x0::own_tag(x0::Mod::save, "HSV", [] { return s2m_save::depsOk() ? s2m_save::n7HS() : std::string(); });
+    x0::own_tag(x0::Mod::save, "HB", [] { return s2m_save::depsOk() ? s2m_save::boltOut() : std::string(); });
     x0::status(x0::Mod::save, [] { return std::string(s2m_save::depsOk() ? "" : "PARADO (faltam cpp_quest/cpp_travel/cpp_items) ") + s2m_save::status(); });
 }
 

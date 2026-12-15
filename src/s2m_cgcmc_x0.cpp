@@ -75,14 +75,14 @@ namespace
 
     volatile LONG g_cl = 0;
 
-    // Local player position as the A-Life distance test sees it: entity [exe+0x9eda140] in the
-    // chunked table at exe+0xa2f80c0 (0x400 per chunk, 0x700 per entity, position at +0x38).
+    // Local player position as the A-Life distance test sees it: entity [exe+0x9ee1140] in the
+    // chunked table at exe+0xa2ff130 (0x400 per chunk, 0x700 per entity, position at +0x38).
     bool ref_pos_seh(cgcmc::P& p)
     {
         __try
         {
-            uint32_t idx = *reinterpret_cast<volatile uint32_t*>(exe() + 0x9eda140) & 0x7ffffff;
-            uint8_t* c = exe() + 0xa2f80c0;
+            uint32_t idx = *reinterpret_cast<volatile uint32_t*>(exe() + 0x9ee1140) & 0x7ffffff;
+            uint8_t* c = exe() + 0xa2ff130;
             for (; idx > 0x3ff; idx -= 0x400) c = *reinterpret_cast<uint8_t* volatile*>(c);
             if (!c) return false;
             const volatile float* f = reinterpret_cast<const volatile float*>(c + (size_t)idx * 0x700 + 0x38);
@@ -96,7 +96,7 @@ namespace
 
     float rad_seh()
     {
-        __try { return cgcmc::radius(*reinterpret_cast<volatile float*>(exe() + 0xb10e258), *reinterpret_cast<volatile float*>(exe() + 0x9ede734)); }
+        __try { return cgcmc::radius(*reinterpret_cast<volatile float*>(exe() + 0xb1152c8), *reinterpret_cast<volatile float*>(exe() + 0x9ee5734)); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return cgcmc::radius(0.f, 0.f); }
     }
 
@@ -161,7 +161,7 @@ namespace
 
     float r_seh()
     {
-        __try { return *reinterpret_cast<volatile float*>(exe() + 0xb10e258); }
+        __try { return *reinterpret_cast<volatile float*>(exe() + 0xb1152c8); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return 0.f; }
     }
 
@@ -250,17 +250,17 @@ namespace
         if (g_fdet) return true;
         if (g_atried) return false;
         g_atried = true;
-        static const uint8_t f[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x0f, 0x29, 0x74, 0x24, 0x20, 0x0f, 0x28, 0xf1, 0x48, 0x89, 0xce, 0x8b, 0x05, 0xc0, 0x4f, 0xb3, 0x08};
-        static const uint8_t vg[] = {0xf3, 0x0f, 0x10, 0x0d, 0x8f, 0xed, 0x5d, 0x09, 0xe8, 0x2e, 0xfe, 0x91, 0x01};
-        static const uint8_t cap[] = {0x8b, 0x47, 0x54, 0x3b, 0x05, 0x4e, 0xad, 0xcb, 0x07};
+        static const uint8_t f[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x0f, 0x29, 0x74, 0x24, 0x20, 0x0f, 0x28, 0xf1, 0x48, 0x89, 0xce, 0x8b, 0x05, 0x90, 0x7a, 0xb3, 0x08};
+        static const uint8_t vg[] = {0xf3, 0x0f, 0x10, 0x0d, 0x8f, 0x5d, 0x5e, 0x09, 0xe8, 0xce, 0x43, 0x92, 0x01};
+        static const uint8_t cap[] = {0x8b, 0x47, 0x54, 0x3b, 0x05, 0xae, 0xd7, 0xcb, 0x07};
         static const uint8_t g[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x68, 0x0f, 0x29, 0x7c, 0x24, 0x50, 0x0f, 0x29, 0x74, 0x24, 0x40, 0x4c, 0x89, 0xce, 0x48, 0x89, 0xd7, 0x48, 0x89, 0xcb};
         static const uint8_t gc[] = {0x48, 0x89, 0x7b, 0x08, 0x48, 0x89, 0x73, 0x10, 0x4c, 0x89, 0x73, 0x18, 0xc6, 0x43, 0x20, 0x00};
         static const uint8_t gs[] = {0x0f, 0x28, 0xd6, 0xe8, 0x6c, 0x15, 0x00, 0x00};
-        uint8_t* pf = exe() + 0x221f7d8;
+        uint8_t* pf = exe() + 0x2223d78;
         uint8_t* pg = exe() + 0x704a76;
-        if (!eq_seh(pf, f, sizeof f) || !eq_seh(exe() + 0x8ff99d, vg, sizeof vg) || !eq_seh(exe() + 0x221f3e5, cap, sizeof cap))
+        if (!eq_seh(pf, f, sizeof f) || !eq_seh(exe() + 0x8ff99d, vg, sizeof vg) || !eq_seh(exe() + 0x2223985, cap, sizeof cap))
         {
-            x0::log("NOLA alifemc: bytes do teste de distancia do A-Life (exe+0x221f7d8) diferentes do esperado: NPCs perto de um cliente nao ficam online");
+            x0::log("NOLA alifemc: bytes do teste de distancia do A-Life (exe+0x2223d78) diferentes do esperado: NPCs perto de um cliente nao ficam online");
             return false;
         }
         if (!hook_one(pf, (uint64_t)&far_detour, &g_ftramp, g_fdet))
@@ -270,8 +270,8 @@ namespace
         }
         if (!eq_seh(pg, g, sizeof g) || !eq_seh(exe() + 0x7034df, gc, sizeof gc) || !eq_seh(exe() + 0x703502, gs, sizeof gs) || !hook_one(pg, (uint64_t)&grid_detour, &g_gtramp, g_gdet))
             x0::log("NOLA alifemc: consulta do conjunto online nao encontrada: so o teste offline cobre os clientes");
-        x0::log(g_gdet ? "NOLA alifemc: ganchos instalados (consulta online exe+0x704a76, teste de distancia exe+0x221f7d8): NPCs perto de qualquer jogador ficam online no host"
-                       : "NOLA alifemc: gancho do teste de distancia instalado (exe+0x221f7d8) sem a consulta online");
+        x0::log(g_gdet ? "NOLA alifemc: ganchos instalados (consulta online exe+0x704a76, teste de distancia exe+0x2223d78): NPCs perto de qualquer jogador ficam online no host"
+                       : "NOLA alifemc: gancho do teste de distancia instalado (exe+0x2223d78) sem a consulta online");
         return true;
     }
 
@@ -283,10 +283,10 @@ namespace
         static const uint8_t k[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x00, 0x00, 0x00, 0x48, 0x89, 0xd6, 0x48, 0x89, 0xcf};
         static const uint8_t r[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00};
         static const uint8_t m[] = {0x48, 0x83, 0xec, 0x28, 0x8b, 0x05};
-        uint8_t* p = exe() + 0x221f272;
+        uint8_t* p = exe() + 0x2223812;
         if (!eq_seh(p, k, sizeof k) || !eq_seh(exe() + 0xd2352, r, sizeof r) || !eq_seh(exe() + 0xd1fc4, m, sizeof m))
         {
-            x0::log("NOLA corpsemc: bytes da decisao offline do A-Life (exe+0x221f272) diferentes do esperado: corpos so ficam online perto do host");
+            x0::log("NOLA corpsemc: bytes da decisao offline do A-Life (exe+0x2223812) diferentes do esperado: corpos so ficam online perto do host");
             return false;
         }
         g_det = new x0::hot::Detour((uint64_t)p, (uint64_t)&off_detour, &g_tramp);
@@ -298,7 +298,7 @@ namespace
             x0::log("NOLA corpsemc: gancho da decisao offline do A-Life falhou: corpos so ficam online perto do host");
             return false;
         }
-        x0::log("NOLA corpsemc: gancho da decisao offline do A-Life instalado (exe+0x221f272): um corpo perto de qualquer jogador fica online no host");
+        x0::log("NOLA corpsemc: gancho da decisao offline do A-Life instalado (exe+0x2223812): um corpo perto de qualquer jogador fica online no host");
         return true;
     }
 
@@ -349,7 +349,7 @@ namespace
     {
         int64_t ring = (int64_t)g_ring;
         int online = 0, cap = 0;
-        if (!g_aon || !ring || !int_seh(reinterpret_cast<const uint8_t*>(ring + 0x54), online) || !int_seh(exe() + 0x9eda13c, cap)) return;
+        if (!g_aon || !ring || !int_seh(reinterpret_cast<const uint8_t*>(ring + 0x54), online) || !int_seh(exe() + 0x9ee113c, cap)) return;
         bool hit = cgcmc::cap_hit(online, cap);
         if (hit && !g_capLogged)
         {
@@ -372,7 +372,7 @@ namespace
         int online = -1, cap = -1;
         int64_t ring = (int64_t)g_ring;
         if (ring) int_seh(reinterpret_cast<const uint8_t*>(ring + 0x54), online);
-        int_seh(exe() + 0x9eda13c, cap);
+        int_seh(exe() + 0x9ee113c, cap);
         char b[420];
         std::snprintf(b, sizeof b, "NOLA corpsemc: jogadores remotos=%d testes=%lld (+%lld) corpos mantidos online por estarem perto de um remoto=%lld (+%lld) alifemc=%d unidades_mantidas=%lld passes_online=%lld unidades_trazidas=%lld centros=%d agentes_online=%d limite=%d", n, t, t - g_logTests, k, k - g_logKept, (int)g_aon, h, (long long)g_passes, (long long)g_brought, n, online, cap);
         x0::log(b);
@@ -394,8 +394,8 @@ namespace
     {
         __try
         {
-            r = *reinterpret_cast<volatile float*>(exe() + 0xb10e258);
-            k = *reinterpret_cast<volatile float*>(exe() + 0x9ede734);
+            r = *reinterpret_cast<volatile float*>(exe() + 0xb1152c8);
+            k = *reinterpret_cast<volatile float*>(exe() + 0x9ee5734);
             return true;
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }

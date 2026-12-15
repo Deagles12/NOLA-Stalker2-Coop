@@ -130,6 +130,8 @@ namespace
         return c.run() && c.rr(o);
     }
     bool hide_actor(const Ref& r, bool h) { return valid(r) && Call(r, L"SetActorHiddenInGame").b(L"bNewHidden", h).run(); }
+    // turns on the body mesh and the face (SK_fac_*) of a body when they are off; other parts keep the look's visibility
+    int mesh_show(const Ref& a);
     bool set_loc(const Ref& r, const Vec3& v) { return valid(r) && Call(r, L"K2_SetActorLocation").v(L"NewLocation", v).b(L"bSweep", false).b(L"bTeleport", true).run(); }
     bool set_yaw(const Ref& r, double yaw) { return valid(r) && Call(r, L"K2_SetActorRotation").r(L"NewRotation", Rot{0, yaw, 0}).b(L"bTeleportPhysics", false).run(); }
     bool no_collision(const Ref& r) { return valid(r) && Call(r, L"SetActorEnableCollision").b(L"bNewActorEnableCollision", false).run(); }
@@ -156,6 +158,21 @@ namespace
         Ref o;
         if (valid(r) && x0::prop<Ref>(r, p, o) && valid(o)) return o;
         return Ref{};
+    }
+    int mesh_show(const Ref& a)
+    {
+        Ref m = pref(a, "Mesh");
+        if (!m) return 0;
+        std::vector<Ref> list{m};
+        Call c(m, L"GetChildrenComponents");
+        c.b(L"bIncludeAllDescendants", false);
+        if (c.run())
+            for (const Ref& r : c.rarr(L"Children"))
+                if (r.valid() && x0::obj_name(r).rfind("SK_fac", 0) == 0) list.push_back(r);
+        int n = 0;
+        for (const Ref& r : list)
+            if (!x0::call_b(r, L"IsVisible", true) && Call(r, L"SetVisibility").b(L"bNewVisibility", true).b(L"bPropagateToChildren", false).run()) ++n;
+        return n;
     }
     Ref mediator() { return x0::find_path(L"/Script/Stalker2.Default__CppMediator"); }
     std::optional<int64_t> guid_of(const Ref& o)
@@ -310,6 +327,7 @@ namespace
         bool nsYaw = false;
         bool broken = false;
         std::unordered_set<std::string> bad;
+        std::unordered_set<std::string> ownSkip;  // pupown: bodies of another player already logged as skipped
         std::optional<double> pfH;
         std::string paFace;
         std::optional<std::string> paSt;
@@ -498,6 +516,7 @@ namespace
         bool gone = false;
         Ref lkFor;
         int lkCode = -1;
+        bool lkRe = false;  // puplook redressed the current body (the game then leaves its body/face meshes off, #99)
     };
     struct St
     {
@@ -520,6 +539,8 @@ namespace
         SelfLook self;
         std::vector<std::pair<x0::Mod, m01::OwnCheck>> own;
         m01::Ext ext;
+        // pupown (#99): body path -> view whose puppet it was last (bodies dropped by farbody stay hidden in the world)
+        std::unordered_map<std::string, int> pupOwner;
     };
     St& S()
     {
@@ -538,6 +559,12 @@ namespace
         CvScope& operator=(const CvScope&) = delete;
     };
     std::string pup_key(int v) { return v == 0 ? std::string("pup") : "pup" + std::to_string(v); }
+    bool owner_live(int v) { return v >= 0 && v < x0::kMaxClients && (v == 0 || (multi() && v < x0::views())) && !S().pl[v].gone; }
+    int pup_owner(const std::string& path)
+    {
+        auto it = S().pupOwner.find(path);
+        return it == S().pupOwner.end() ? -1 : it->second;
+    }
     bool is_body(const Ref& o)
     {
         if (!has(o)) return false;
@@ -608,6 +635,23 @@ namespace
         if (g_cv > 0) return false;
         auto& f = S().ext.remote_cine;
         return f ? f() : false;
+    }
+    // cinehide (#123): while this machine's player is in a cutscene the other players' bodies (puppet with its weapon,
+    // armband and parts, far body) are hidden, so they never stand in the story scene; back when the cutscene ends
+    bool cine_hide()
+    {
+        static double at = -1;
+        static bool on = false;
+        if (FL("cinehide", 1) != 1) { on = false; return false; }
+        double now = x0::now();
+        if (now - at < 0.25 && now >= at) return on;
+        at = now;
+        auto& f = S().ext.local_cine;
+        bool v = f ? f() : false;
+        if (v != on) LOG(v ? "NOLA cinehide: cutscene local comecou -> bonecos dos outros jogadores escondidos"
+                           : "NOLA cinehide: cutscene local terminou -> bonecos dos outros jogadores de volta");
+        on = v;
+        return on;
     }
     bool loot_pending() { auto& f = S().ext.loot_pending; return f ? f() : false; }
     bool loot_body(const Ref& o) { auto& f = S().ext.loot_body; return f ? f(o) : false; }
@@ -928,9 +972,10 @@ namespace
     Ref pup_find(Body& P, const Vec3& lp, double lo, double hi)
     {
         Ref best;
-        bool bNew = false;
+        bool bNew = false, bOwn = false;
         int bNum = 0;
         double r = FL("pupadoptr", 5000);
+        const bool own = FL("pupown", 1) == 1 && lo >= 90000;
         for (const Ref& o : x0::all_of(L"Pawn"))
         {
             if (!valid(o) || o.same(P.pawn) || is_body(o)) continue;
@@ -940,14 +985,24 @@ namespace
             if (!max_hp(o, mh) || mh < lo || mh > hi) continue;
             bool alive = false;
             if (!bcall(o, L"IsAlive", alive) || !alive) continue;
-            if (P.bad.count(strip_full(full))) continue;
+            std::string path = strip_full(full);
+            if (P.bad.count(path)) continue;
+            // #99: another player's parked body wears that player's look; taking it forces a full redress of a live
+            // body (live: the mask stayed, the face under it was lost). It waits for its own player instead.
+            int ow = own ? pup_owner(path) : -1;
+            if (!s2npl::adopt_ok(own, ow, g_cv, owner_live(ow)))
+            {
+                if (P.ownSkip.insert(path).second) LOG(fmt("NOLA pupown: corpo %s e do jogador da vista %d (ainda na sessao): nao adotado aqui", leaf_dot(full).c_str(), ow));
+                continue;
+            }
             if (!valid(pref(o, "Mesh"))) continue;
             Vec3 q;
             if (!loc(o, q)) continue;
             if ((q.x - lp.x) * (q.x - lp.x) + (q.y - lp.y) * (q.y - lp.y) > r * r) continue;
             bool isNew = !(P.hasBefore && P.before.count(full));
+            bool mine = own && ow == g_cv;
             int n = pup_num(o);
-            if (!has(best) || (isNew && !bNew) || (isNew == bNew && n < bNum)) { best = o; bNew = isNew; bNum = n; }
+            if (!has(best) || (mine && !bOwn) || (mine == bOwn && ((isNew && !bNew) || (isNew == bNew && n < bNum)))) { best = o; bNew = isNew; bOwn = mine; bNum = n; }
         }
         return best;
     }
@@ -1035,6 +1090,15 @@ namespace
             std::string mhs = max_hp(best, mh) ? num(mh) : std::string("nil");
             std::string extra;
             if (adopt) extra = fmt(" (%s %.1f s)", adoptOnly ? "corpo ja existente, sem pedido novo;" : "depois do pedido:", now - askedAt.value_or(now));
+            if (isPup)
+            {
+                auto& own = S().pupOwner;
+                if (own.size() > 256) own.clear();
+                int was = pup_owner(*P.path);
+                own[*P.path] = g_cv;
+                if (was >= 0 && was != g_cv) extra += fmt(" (antes boneco da vista %d)", was);
+                P.ownSkip.clear();
+            }
             bool col = false;
             std::string cols = bcall(best, L"GetActorEnableCollision", col) ? tf(col) : "nil";
             LOG(std::string("NOLA ") + tag + ": adotado " + leaf_dot(full) + " uid=" + ostr(P.uid) + " maxhp=" + mhs + " colisao=" + cols + extra);
@@ -1130,6 +1194,7 @@ namespace
         {
             s.lkFor = P.pawn;
             s.far.stale = true;
+            s.lkRe = false;
         }
         std::string info;
         int c = f(x0::view_pid(g_cv), P.pawn, rpart("PG").value_or(""), info);
@@ -1139,6 +1204,16 @@ namespace
             P.state.reset();
             P.pm.clip.reset();
             P.wstr.reset();
+            s.lkRe = true;
+        }
+        if (s.lkRe && (c == 5 || c == 0 || c == -3) && FL("pupmeshon", 1) == 1)
+        {
+            // #99 live 2026-12-14: a body spawned for a player keeps its meshes off until the game's own dressing
+            // ends; our redress starts the dressing again and the game never turns them back on (after a death and
+            // reload the body was invisible: CharacterMesh0 and SK_fac_* bVisible=0, actor not hidden)
+            s.lkRe = false;
+            int n = mesh_show(P.pawn);
+            LOG(fmt("NOLA pupmeshon: corpo vestido de novo pelo puplook -> malha do corpo e rosto visiveis (%d ligados)", n));
         }
         if (c == 1 || c == 2 || c == 4 || c == 5) s.far.stale = true;
         if (c != s.lkCode && c < 0) LOG(fmt("NOLA puplook: body look not handled (code %d: -1 = no mesh generator on the body or pick detour off, -2 = the game redress failed, -3 = gave up on this body)", c));
@@ -1322,7 +1397,8 @@ namespace
             F.retryAt = now + 5;
             if (!far_build(F, Vec3{r.x, r.y, r.z - 90})) return;
         }
-        if (away != F.hidden.value_or(false)) { F.hidden = away; hide_actor(F.actor, away); }
+        bool hideF = lg::pup_hidden(away, false, true, cine_hide());
+        if (hideF != F.hidden.value_or(false)) { F.hidden = hideF; hide_actor(F.actor, hideF); }
         if (away) return;
         auto v = lg::r_vel(C, s.rvel, r, now);
         lg::FarOut o = lg::far_step(C, F.fp, now, r.recv, r.x, r.y, r.z, r.yaw, v.first, v.second);
@@ -4231,11 +4307,13 @@ namespace
         auto life = remote_life();
         bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || remote_cine();
         bool dress = !away && look_wait(s);
-        if ((away || dress) != P.hidden)
+        bool cine = !away && cine_hide();
+        bool hid = lg::pup_hidden(away, dress, true, cine);
+        if (hid != P.hidden)
         {
-            P.hidden = away || dress;
+            P.hidden = hid;
             bool ok = hide_actor(P.pawn, P.hidden);
-            LOG(std::string("NOLA puppet: escondido=") + tf(P.hidden) + " ok=" + tf(ok) + (dress ? " (puplook: until the saved look is on the new body)" : ""));
+            LOG(std::string("NOLA puppet: escondido=") + tf(P.hidden) + " ok=" + tf(ok) + (dress ? " (puplook: until the saved look is on the new body)" : cine ? " (cinehide: cutscene local)" : ""));
         }
         {
             bool dn = life && *life == "w";
